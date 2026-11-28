@@ -208,6 +208,7 @@ function setView(view) {
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
 }
 
+window.setView = setView;
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setView(b.dataset.view));
 $('kortPrev').onclick = () => { stop(); show(idx - 1); };
 $('kortNext').onclick = () => { stop(); show(idx + 1); };

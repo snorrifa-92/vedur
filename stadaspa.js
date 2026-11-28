@@ -194,7 +194,7 @@ function show(i) {
     const row = data.byId[s.id]?.[t];
     if (!row) continue;
     const p = project(s.lat, s.lon);
-    const g = el(svg, 'g', { transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${k})`, class: 'stad-st' });
+    const g = el(svg, 'g', { transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${k})`, class: 'stad-st', 'data-id': s.id });
     el(g, 'title', {}, `${s.name}: ${row.W || '—'}, ${fmt(row.T)} °C, ${row.D || ''} ${fmt(row.F)} m/s` + (row.R ? `, úrkoma ${fmt(row.R)} mm` : ''));
     el(g, 'circle', { r: 16, fill: 'transparent' });
     const icon = el(g, 'g', { transform: 'translate(13 0)' });
@@ -257,7 +257,15 @@ document.addEventListener('keydown', e => {
     if (!drag.moved && Math.abs(dx) > 8) { drag.moved = true; try { box.setPointerCapture(e.pointerId); } catch {} }
     if (drag.moved) { const target = drag.start - Math.round(dx / (e.pointerType === 'touch' ? 28 : 18)); if (target !== idx) show(target); }
   });
-  const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
+  // Smellur (án dráttar) á stöð opnar spárit fyrir hana.
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved && e.type === 'pointerup') {
+      const st = e.target.closest?.('.stad-st');
+      if (st) window.openSparitPlace?.(st.dataset.id);
+    }
+    drag = null;
+  };
   box.addEventListener('pointerup', end);
   box.addEventListener('pointercancel', end);
 })();

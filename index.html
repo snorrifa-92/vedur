@@ -66,6 +66,7 @@
     aspect-ratio: 540 / 404; border: 1px solid var(--border); border-radius: 8px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
   .stad-map text { font-family: system-ui, sans-serif; font-weight: 700; paint-order: stroke; stroke: rgba(255,255,255,.85); stroke-width: 3px; }
   .stad-map .stad-f { fill: #20262e; }
+  .stad-map .stad-st { cursor: pointer; }
   @media (max-width: 560px) { .stad-time { min-width: 0; flex: 1; font-size: 13px; white-space: nowrap; } #stadLead { display: none; } }
 
   @media (max-width: 900px) { .kort-grid { grid-template-columns: 1fr; } #kortTime { min-width: 0; font-size: 14px; } }
@@ -99,6 +100,7 @@
   </header>
 
   <div class="controls">
+    <label>Staður <select id="placeSel"></select></label>
     <label>Spálengd
       <select id="days"><option>3</option><option selected>7</option><option>10</option><option>14</option></select> dagar</label>
     <label>Úrkoma
@@ -151,7 +153,7 @@
     </div>
     <svg id="stadMap" class="stad-map" role="img" aria-label="Staðaspárkort"></svg>
     <p class="note">Hiti í °C (rauður, blár undir frostmarki), vindhraði í m/s og ör sem sýnir í hvaða átt vindurinn blæs (rauð ör: 20 m/s eða meira).
-      Strjúktu til hliðar yfir kortið eða notaðu örvatakka til að breyta tíma. Færðu bendilinn yfir stöð til að sjá nafn og nánari gildi.</p>
+      Strjúktu til hliðar yfir kortið eða notaðu örvatakka til að breyta tíma. Færðu bendilinn yfir stöð til að sjá nafn og nánari gildi, og smelltu á hana til að opna spárit fyrir staðinn.</p>
     <p class="note">Heimild: sjálfvirkar staðaspár <a href="https://eldri.vedur.is/vedur/spar/stadaspar">Veðurstofu Íslands</a>. Spárnar eru á klukkustundar fresti fyrstu 3 sólarhringana, síðan á 3–6 klst. fresti.</p>
   </section>
 
@@ -187,7 +189,26 @@
 'use strict';
 
 // ---------- Stillingar ----------
-const PLACE = { name: 'Reykjavík', lat: 64.1466, lon: -21.9426 };
+// Staðir: yfirlitsstöðvar Veðurstofunnar (auðkenni = stöðvarnúmer) auk Reykholts. [auðkenni, nafn, skýring, breidd, lengd]
+const PLACE_GROUPS = [
+  ['Höfuðborgarsvæðið', [['1', 'Reykjavík', '', 64.1466, -21.9426]]],
+  ['Vesturland', [['reykholt', 'Reykholt', 'Borgarfirði', 64.6648, -21.2918], ['1781', 'Stafholtsey', 'Borgarfirði', 64.643, -21.5893],
+    ['178', 'Stykkishólmur', '', 65.074, -22.7339]]],
+  ['Vestfirðir', [['2738', 'Bolungarvík', '', 66.161, -23.2538], ['2319', 'Patreksfjörður', '', 65.5951, -23.9748],
+    ['2481', 'Hólmavík', '', 65.6873, -21.6813], ['293', 'Litla-Ávík', 'Árneshreppi', 66.0211, -21.4247]]],
+  ['Norðurland', [['3317', 'Blönduós', '', 65.658, -20.2925], ['3752', 'Siglufjörður', '', 66.1349, -18.919],
+    ['3471', 'Akureyri', '', 65.6961, -18.1113], ['3696', 'Húsavík', '', 66.0418, -17.3281], ['4828', 'Raufarhöfn', '', 66.456, -15.9527]]],
+  ['Austurland', [['571', 'Egilsstaðir', 'flugvöllur', 65.283, -14.4025], ['4455', 'Skjaldþingsstaðir', 'Vopnafirði', 65.7036, -14.8208],
+    ['5544', 'Höfn í Hornafirði', '', 64.2691, -15.2135]]],
+  ['Suðurland', [['6420', 'Árnes', 'Gnúpverjahreppi', 64.0405, -20.2521], ['6017', 'Stórhöfði', 'Vestmannaeyjum', 63.3996, -20.2882],
+    ['6272', 'Kirkjubæjarklaustur', '', 63.793, -18.0119], ['35315', 'Kvísker', 'Öræfum', 63.9596, -16.4244]]],
+  ['Hálendi og fjallvegir', [['32097', 'Holtavörðuheiði', '', 64.9899, -21.0576], ['6935', 'Hveravellir', '', 64.8668, -19.5622],
+    ['6657', 'Veiðivatnahraun', '', 64.3951, -18.5048], ['3292', 'Svartárkot', 'Bárðardal', 65.3419, -17.2465],
+    ['4323', 'Grímsstaðir á Fjöllum', '', 65.6422, -16.1284], ['5933', 'Kárahnjúkar', '', 64.9284, -15.7771]]],
+];
+const PLACES = PLACE_GROUPS.flatMap(([, list]) => list.map(([id, name, note, lat, lon]) => ({ id, name, note, lat, lon })));
+const PLACE_KEY = 'sparit.place';
+let PLACE = PLACES[0];
 const MODELS = [
   { id: 'dmi_harmonie_arome_europe', name: 'HARMONIE', desc: 'HARMONIE-AROME (DMI, 2 km)' },
   { id: 'ecmwf_ifs', name: 'ECMWF', desc: 'ECMWF IFS (9 km)' },
@@ -281,7 +302,7 @@ function ensembleBand(e) {
 
 function readCache() {
   try {
-    const c = JSON.parse(localStorage.getItem(CACHE_KEY));
+    const c = JSON.parse(localStorage.getItem(`${CACHE_KEY}.${PLACE.id}`));
     return c && Array.isArray(c.rows) && c.rows.length && c.place === PLACE.name ? c : null;
   } catch { return null; }
 }
@@ -296,7 +317,7 @@ async function load() {
     if (!rows.some(r => r.model !== null)) throw new Error('Engin spágögn í svari');
     state = { place: PLACE.name, rows, band: e ? ensembleBand(e) : null,
       offset: f.utc_offset_seconds || 0, fetched: Date.now(), offline: false };
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify(state)); } catch {}
+    try { localStorage.setItem(`${CACHE_KEY}.${PLACE.id}`, JSON.stringify(state)); } catch {}
   } catch (err) {
     if (id !== requestId) return;
     const c = readCache();
@@ -601,7 +622,7 @@ function detailText(r, b) {
 }
 
 function updateHeader(startMs, endMs) {
-  $('place').textContent = state.place;
+  $('place').textContent = PLACE.note ? `${PLACE.name}, ${PLACE.note}` : PLACE.name;
   const a = D(startMs), b = D(endMs - HOUR);
   const sameYear = a.getUTCFullYear() === b.getUTCFullYear();
   $('range').textContent = `${a.getUTCDate()}. ${MONTHS[a.getUTCMonth()]}${sameYear ? '' : ' ' + a.getUTCFullYear()} – ` +
@@ -623,8 +644,45 @@ function updateHeader(startMs, endMs) {
   $('models').textContent = m;
 }
 
+// ---------- Staðaval ----------
+function buildPlaceSelect() {
+  const sel = $('placeSel');
+  for (const [group, list] of PLACE_GROUPS) {
+    const og = document.createElement('optgroup');
+    og.label = group;
+    for (const [id, name, note] of list) og.appendChild(new Option(note ? `${name} (${note})` : name, id));
+    sel.appendChild(og);
+  }
+  sel.onchange = () => setPlace(sel.value);
+}
+function setPlace(id, opts = {}) {
+  const p = PLACES.find(x => x.id === String(id));
+  if (!p) return;
+  const changed = p !== PLACE;
+  PLACE = p;
+  $('placeSel').value = p.id;
+  $('place').textContent = p.note ? `${p.name}, ${p.note}` : p.name;
+  try { localStorage.setItem(PLACE_KEY, p.id); } catch {}
+  if (!changed && !opts.force) return;
+  requestId++;   // hunsa svör sem kunna að berast fyrir fyrri stað
+  const c = readCache();
+  state = c ? { ...c, offline: false } : null;
+  if (state) draw();
+  else { $('graph').replaceChildren(); $('detail').textContent = ''; }
+  load();
+}
+// Opnað úr öðrum flipum, t.d. með smelli á stöð í Staðaspám.
+window.openSparitPlace = id => { setPlace(id); window.setView?.('sparit'); };
+
 // ---------- Ræsing ----------
 restoreSettings();
+buildPlaceSelect();
+{
+  let saved = null;
+  try { saved = localStorage.getItem(PLACE_KEY); } catch {}
+  const p = PLACES.find(x => x.id === saved) || PLACES[0];
+  PLACE = p; $('placeSel').value = p.id; $('place').textContent = p.note ? `${p.name}, ${p.note}` : p.name;
+}
 $('refresh').onclick = load;
 for (const id of CONTROLS) $(id).onchange = () => { saveSettings(); draw(); };
 
