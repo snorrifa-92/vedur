@@ -16,11 +16,17 @@ const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const ICELAND = [[-24.6, 63.25], [-13.4, 66.6]];
 const AREAS = [
-  ['ho', 'Höfuðborgarsvæðið'], ['fa', 'Faxaflói'], ['br', 'Breiðafjörður'], ['ve', 'Vestfirðir'],
-  ['nv', 'Strandir og Norðurland vestra'], ['na', 'Norðurland eystra'], ['ag', 'Austurland að Glettingi'],
+  ['ho', 'Höfuðborgarsvæðið'], ['sn', 'Suðurnes'], ['fa', 'Faxaflói'], ['vl', 'Vesturland'], ['br', 'Breiðafjörður'],
+  ['ve', 'Vestfirðir'], ['nv', 'Strandir og Norðurland vestra'], ['na', 'Norðurland eystra'], ['ag', 'Austurland að Glettingi'],
   ['af', 'Austfirðir'], ['sa', 'Suðausturland'], ['su', 'Suðurland'], ['mi', 'Miðhálendið'],
 ];
-const AREA_BOUNDS = { ho: [[-22.12, 63.98], [-21.5, 64.26]] };
+// Föst mörk fyrir svæði sem passa ekki við spásvæði Veðurstofunnar; önnur reiknast út frá stöðvum svæðisins.
+const AREA_BOUNDS = {
+  ho: [[-22.12, 63.98], [-21.5, 64.26]],
+  sn: [[-22.78, 63.78], [-21.95, 64.1]],
+  fa: [[-22.8, 63.85], [-21.3, 64.55]],
+  vl: [[-24.1, 64.3], [-20.5, 65.35]],   // Borgarfjörður, Mýrar, Snæfellsnes og Dalir
+};
 const TIER_ZOOM = [0, 6.6, 7.8];   // aðdráttur sem þarf til að sýna stöðvar af hverju þrepi
 const LAYERS_KEY = 'vedur.kort.log', VIEW_KEY = 'vedur.kort.sjonarhorn';
 const LAYER_DEFS = [
