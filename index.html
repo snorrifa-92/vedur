@@ -67,11 +67,36 @@
   .kort-card.focus img { object-fit: contain; }
   /* Staðaspár */
   .stad-time { font-weight: 700; font-size: 16px; min-width: 230px; text-align: center; }
-  .stad-map { display: block; width: 100%; max-width: calc((100vh - 230px) * 540 / 390); min-width: min(100%, 320px); margin: 0 auto;
-    aspect-ratio: 540 / 404; border: 1px solid var(--border); border-radius: 8px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
-  .stad-map text { font-family: system-ui, sans-serif; font-weight: 700; paint-order: stroke; stroke: rgba(255,255,255,.85); stroke-width: 3px; }
-  .stad-map .stad-f { fill: #20262e; }
-  .stad-map .stad-st { cursor: pointer; }
+  .stad-wrap { position: relative; }
+  .stad-map { width: 100%; height: max(420px, calc(100vh - 250px)); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #dfe7ec; }
+  .map-msg { padding: 40px 16px; text-align: center; }
+  .stad-mk { cursor: pointer; line-height: 0; }
+  .stad-mk svg { overflow: visible; }
+  .stad-mk text { font-family: system-ui, sans-serif; font-weight: 700; paint-order: stroke; stroke: rgba(255,255,255,.9); stroke-width: 3px; }
+  .stad-mk .mk-t { font-size: 13px; }
+  .stad-mk .mk-f { font-size: 12.5px; fill: #20262e; }
+  .map-ctrl { position: absolute; top: 10px; left: 10px; z-index: 3; display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; max-width: calc(100% - 60px); }
+  .map-ctrl > button, .map-ctrl > select { background: rgba(255,255,255,.95); box-shadow: 0 1px 4px rgba(0,0,0,.15); font-weight: 600; }
+  .layer-panel { position: absolute; top: 52px; left: 10px; z-index: 4; background: #fff; border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 10px 14px; font-size: 14px; min-width: 230px; }
+  .layer-panel h3 { margin: 4px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  #layerList label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
+  #layerList input { width: 17px; height: 17px; }
+  .faerd-legend { position: absolute; left: 10px; bottom: 28px; z-index: 3; background: rgba(255,255,255,.94); border-radius: 8px; padding: 5px 9px;
+    font-size: 11.5px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  .faerd-legend summary { cursor: pointer; font-weight: 600; }
+  .faerd-legend .lg { display: grid; grid-template-columns: repeat(2, auto); gap: 2px 12px; margin-top: 4px; }
+  .faerd-legend[hidden] { display: none; }
+  @media (max-width: 560px) {
+    .map-ctrl { flex-wrap: nowrap; max-width: calc(100% - 56px); }
+    .map-ctrl > select { flex: 1; min-width: 0; }
+    .map-ctrl > button, .map-ctrl > select { padding: 6px 8px; font-size: 13px; }
+    #saveView .long { display: none; }
+    .stad-map { height: max(420px, calc(100vh - 230px)); }
+  }
+  .faerd-legend span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .faerd-legend i { width: 16px; height: 4px; border-radius: 2px; display: inline-block; }
+  .maplibregl-popup-content { font: 13px system-ui, sans-serif; line-height: 1.45; }
   @media (max-width: 560px) { .stad-time { min-width: 0; flex: 1; font-size: 13px; white-space: nowrap; } #stadLead { display: none; } }
 
   @media (max-width: 900px) { .kort-grid { grid-template-columns: 1fr; } #kortTime { min-width: 0; font-size: 14px; } }
@@ -141,7 +166,7 @@
 
   <section id="view-stadaspa" hidden>
     <div class="kort-head">
-      <h2>Staðaspár – yfirlitsstöðvar</h2>
+      <h2>Staðaspár</h2>
       <span id="stadStatus" class="note" role="status">Sæki staðaspár…</span>
     </div>
     <div class="kort-bar stad-bar">
@@ -157,10 +182,26 @@
         <div class="ticks" id="stadTicks"></div>
       </div>
     </div>
-    <svg id="stadMap" class="stad-map" role="img" aria-label="Staðaspárkort"></svg>
-    <p class="note">Hiti í °C (rauður, blár undir frostmarki), vindhraði í m/s og ör sem sýnir í hvaða átt vindurinn blæs (rauð ör: 20 m/s eða meira).
-      Strjúktu til hliðar yfir kortið eða notaðu örvatakka til að breyta tíma. Færðu bendilinn yfir stöð til að sjá nafn og nánari gildi, og smelltu á hana til að opna spárit fyrir staðinn.</p>
-    <p class="note">Heimild: sjálfvirkar staðaspár <a href="https://eldri.vedur.is/vedur/spar/stadaspar">Veðurstofu Íslands</a>. Spárnar eru á klukkustundar fresti fyrstu 3 sólarhringana, síðan á 3–6 klst. fresti.</p>
+    <div class="stad-wrap">
+      <div id="stadMap" class="stad-map" role="region" aria-label="Staðaspárkort"></div>
+      <div class="map-ctrl">
+        <button id="layerBtn" aria-expanded="false">☰ Lög</button>
+        <select id="areaSel" aria-label="Svæði"></select>
+        <button id="saveView" title="Vista staðsetningu og aðdrátt kortsins">Vista<span class="long"> sjónarhorn</span></button>
+      </div>
+      <div id="layerPanel" class="layer-panel" hidden>
+        <h3>Sýna á korti</h3>
+        <div id="layerList"></div>
+      </div>
+      <details id="faerdLegend" class="faerd-legend" hidden><summary>Færð</summary><div class="lg"></div></details>
+    </div>
+    <p class="note">Dragðu kortið og þystu inn og út; fleiri stöðvar birtast eftir því sem farið er nær. Hiti í °C (rauður, blár undir frostmarki),
+      vindhraði í m/s og ör sem sýnir í hvaða átt vindurinn blæs (rauð ör: 20 m/s eða meira). Smelltu á stöð til að opna spárit fyrir hana.
+      Örvatakkar og sleðinn breyta tíma.</p>
+    <p class="note"><strong>Færð og vegaveður</strong> eru frá Vegagerðinni og uppfærast á um 15 mínútna fresti. Þau geta verið úrelt –
+      kannaðu alltaf <a href="https://umferdin.is">umferdin.is</a> eða hringdu í 1777 áður en lagt er af stað. Vegaveður sýnir meðalvind (hviður) í m/s, mælt núna.</p>
+    <p class="note">Heimildir: staðaspár <a href="https://www.vedur.is">Veðurstofu Íslands</a> · færð og vegaveður <a href="https://www.vegagerdin.is">Vegagerðin</a> (CC BY 4.0)
+      · grunnkort © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> / <a href="https://openfreemap.org">OpenFreeMap</a>.</p>
   </section>
 
   <section id="view-kort" hidden>
@@ -189,6 +230,7 @@
       Kortin eru sótt af eldri vef Veðurstofunnar og hætta að virka ef honum verður lokað.</p>
   </section>
 </main>
+<script src="stations.js"></script>
 <script src="stadaspa.js"></script>
 <script src="kort.js"></script>
 
@@ -803,6 +845,19 @@ function setSource(src) {
 
 // Opnað úr öðrum flipum, t.d. með smelli á stöð í Staðaspám.
 window.openSparitPlace = id => { setPlace(id); window.setView?.('sparit'); };
+// Stöð af staðaspákortinu sem er ekki í listanum er bætt við undir „Aðrar stöðvar“.
+window.openSparitStation = st => {
+  let p = PLACES.find(x => x.id === String(st.id));
+  if (!p) {
+    p = { id: String(st.id), name: st.name, note: '', lat: st.lat, lon: st.lon };
+    PLACES.push(p);
+    let og = $('placeSel').querySelector('optgroup[data-extra]');
+    if (!og) { og = document.createElement('optgroup'); og.label = 'Aðrar stöðvar'; og.dataset.extra = '1'; $('placeSel').appendChild(og); }
+    og.appendChild(new Option(p.name, p.id));
+  }
+  setPlace(p.id);
+  window.setView?.('sparit');
+};
 
 // ---------- Ræsing ----------
 restoreSettings();

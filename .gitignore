@@ -1,0 +1,3 @@
+# Gögn frá Vegagerðinni eru sótt sjálfvirkt á GitHub (sjá .github/workflows/sida.yml), ekki geymd í git.
+data/
+__pycache__/

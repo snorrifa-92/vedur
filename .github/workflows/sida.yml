@@ -1,0 +1,58 @@
+# Birtir síðuna á GitHub Pages og sækir færð og vegaveður frá Vegagerðinni á um 15 mínútna fresti.
+# Vegagerðin leyfir ekki að vafrar sæki gögnin beint, svo þau eru sótt hér og birt með síðunni (data/).
+# Krefst þess að Settings → Pages → Source sé stillt á „GitHub Actions“.
+name: Birta síðu
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Afrita síðuna
+        run: |
+          mkdir -p _site/data
+          cp index.html kort.js stadaspa.js stations.js README.md _site/
+
+      # Vegakaflarnir (hnit) breytast sjaldan; geymdir á milli keyrslna og sóttir aftur vikulega.
+      - name: Endurheimta vegakafla
+        uses: actions/cache@v4
+        with:
+          path: _site/data/vegakaflar.json
+          key: vegakaflar-${{ github.run_id }}
+          restore-keys: vegakaflar-
+
+      - name: Sækja færð og vegaveður
+        continue-on-error: true
+        run: python3 tools/saekja_gogn.py _site/data
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
