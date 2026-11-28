@@ -1,4 +1,6 @@
-# Spárit
+# Veður
+
+Síða: https://snorrifa-92.github.io/vedur/
 
 Þétt veðurspárit fyrir Ísland: hiti, vindur, hviður, úrkoma, skýjahula og vindátt á einu grafi, ásamt staðaspákorti og spákortum Veðurstofunnar.
 

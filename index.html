@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spárit</title>
+<title>Veður</title>
 <style>
   :root {
     --bg: #eef1f4; --panel: #fff; --border: #d8dde3; --text: #20262e; --muted: #59616b;
@@ -57,6 +57,11 @@
   .kort-card .img { position: relative; aspect-ratio: 750 / 552; }
   .kort-card img { width: 100%; height: 100%; display: block; -webkit-user-drag: none; }
   .kort-card .img.missing::after { content: 'Kort vantar fyrir þennan tíma'; position: absolute; inset: 0; display: grid; place-items: center; background: #f3f4f6; color: var(--muted); font-size: 13px; }
+  .kort-views { display: inline-flex; margin: 0 0 8px; border: 1px solid #cbd2da; border-radius: 8px; overflow: hidden; }
+  .kort-views button { border: 0; border-radius: 0; border-right: 1px solid #cbd2da; padding: 7px 14px; font-weight: 600; background: #fff; }
+  .kort-views button:last-child { border-right: 0; }
+  .kort-views button[aria-pressed="true"] { background: var(--rain); color: #fff; }
+  .kort-grid.has-focus .kort-card:not(.focus) { display: none; }
   .kort-card.focus { grid-column: 1 / -1; order: -1; }
   .kort-card.focus .img { max-height: 78vh; margin: auto; }
   .kort-card.focus img { object-fit: contain; }
@@ -177,8 +182,9 @@
         <div class="ticks" id="kortTicks"></div>
       </div>
     </div>
+    <div class="kort-views" id="kortViews" role="group" aria-label="Hvaða kort eru sýnd"></div>
     <div class="kort-grid" id="kortGrid"></div>
-    <p class="note">Strjúktu til hliðar yfir kortin (eða dragðu með mús) til að fara fram og aftur í tíma. Örvatakkar virka líka. Smelltu á kort til að stækka það.</p>
+    <p class="note">Strjúktu til hliðar yfir kortin (eða dragðu með mús) til að fara fram og aftur í tíma. Örvatakkar virka líka. Smelltu á kort (eða veldu það efst) til að stækka það; „Öll kort“ eða Esc sýnir öll þrjú aftur.</p>
     <p class="note">Kort: <a href="https://eldri.vedur.is/vedur/spar/thattaspar">Veðurstofa Íslands</a>. HARMONIE (IGB, 2,5 km) á klukkustundar fresti fyrstu 3 sólarhringana, síðan ECMWF á 3–6 klst. fresti.
       Kortin eru sótt af eldri vef Veðurstofunnar og hætta að virka ef honum verður lokað.</p>
   </section>

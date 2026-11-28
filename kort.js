@@ -125,6 +125,7 @@ function buildCards() {
     grid.appendChild(fig);
     return { type, img, box, fig };
   });
+  buildViewButtons();
 }
 
 // Strjúka/draga yfir kortin: til vinstri = fram í tíma.
@@ -151,17 +152,35 @@ function setupDrag() {
   });
   const end = e => {
     if (!drag || e.pointerId !== drag.id) return;
-    if (!drag.moved && e.type === 'pointerup' && drag.card) toggleFocus(drag.card);
+    if (!drag.moved && e.type === 'pointerup' && drag.card) {
+      const c = cards.find(c => c.fig === drag.card);
+      setFocus(c && !c.fig.classList.contains('focus') ? c.type.key : null);
+    }
     grid.classList.remove('dragging');
     drag = null;
   };
   grid.addEventListener('pointerup', end);
   grid.addEventListener('pointercancel', end);
 }
-function toggleFocus(card) {
-  const on = !card.classList.contains('focus');
-  cards.forEach(c => c.fig.classList.remove('focus'));
-  if (on) card.classList.add('focus');
+// Sýna öll þrjú kortin (key = null) eða eitt stækkað. Hin kortin eru falin á meðan.
+let focusKey = null;
+function setFocus(key) {
+  focusKey = key;
+  cards.forEach(c => c.fig.classList.toggle('focus', c.type.key === key));
+  $('kortGrid').classList.toggle('has-focus', !!key);
+  document.querySelectorAll('#kortViews button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.key || null) === key)));
+}
+function buildViewButtons() {
+  const box = $('kortViews');
+  box.replaceChildren();
+  for (const [key, label] of [[null, 'Öll kort'], ...TYPES.map(t => [t.key, t.title])]) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (key) b.dataset.key = key;
+    b.onclick = () => setFocus(key);
+    box.appendChild(b);
+  }
+  setFocus(focusKey);
 }
 
 function stop() {
@@ -219,6 +238,7 @@ document.addEventListener('keydown', e => {
   if ($('view-kort').hidden || e.target.matches('input, select, textarea')) return;
   if (e.key === 'ArrowLeft') { stop(); show(idx - 1); e.preventDefault(); }
   if (e.key === 'ArrowRight') { stop(); show(idx + 1); e.preventDefault(); }
+  if (e.key === 'Escape') setFocus(null);
 });
 new ResizeObserver(() => { if (frames.length && !$('view-kort').hidden) buildTicks(); }).observe($('kortTicks'));
 setupDrag();
