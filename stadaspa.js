@@ -400,7 +400,10 @@ function applyLayers() {
   if (map.getLayer('landslag')) map.setLayoutProperty('landslag', 'visibility', layers.landslag ? 'visible' : 'none');
   if (layers.faerd) ensureFaerd(); else if (map.getLayer('faerd')) map.setLayoutProperty('faerd', 'visibility', 'none');
   if (layers.vegavedur) ensureVegavedur();
-  else for (const id of ['vv-dot', 'vv-text']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+  else {
+    for (const id of ['vv-dot', 'vv-hit']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+    document.querySelectorAll('.vv-pop').forEach(n => n.remove());
+  }
   $('faerdLegend').hidden = !layers.faerd;
   declutter();
   updateStatus();
@@ -431,6 +434,8 @@ async function ensureFaerd() {
           'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1.6, 8, 3, 11, 5],
         } }, firstSymbol);
       map.on('click', 'faerd', e => {
+        // Veðurstöð á veginum gengur fyrir (sinn eigin kubbur)
+        if (map.getLayer('vv-hit') && map.queryRenderedFeatures(e.point, { layers: ['vv-hit'] }).length) return;
         const p = e.features[0].properties;
         new maplibregl.Popup({ maxWidth: '280px' }).setLngLat(e.lngLat).setHTML(
           `<strong>${esc(p.nafn)}</strong><br>${esc(p.lysing)}${p.vidbot && p.vidbot !== 'null' ? ' · ' + esc(p.vidbot) : ''}` +
@@ -451,7 +456,7 @@ async function ensureFaerd() {
 
 let vvLoading = null;
 async function ensureVegavedur() {
-  if (map.getLayer('vv-dot')) { for (const id of ['vv-dot', 'vv-text']) map.setLayoutProperty(id, 'visibility', 'visible'); return; }
+  if (map.getLayer('vv-dot')) { for (const id of ['vv-dot', 'vv-hit']) map.setLayoutProperty(id, 'visibility', 'visible'); return; }
   if (vvLoading) return vvLoading;
   vvLoading = (async () => {
     try {
@@ -465,18 +470,21 @@ async function ensureVegavedur() {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 10, 6],
         'circle-color': ['step', ['get', 'g'], '#2f9e44', 15, '#f59f00', 20, '#f76707', 25, '#e03131', 30, '#862e9c'],
         'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
-      map.addLayer({ id: 'vv-text', type: 'symbol', source: 'vegavedur', minzoom: 7.2,
-        layout: { 'text-field': ['get', 'lbl'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] },
-        paint: { 'text-color': '#20262e', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
-      map.on('click', 'vv-dot', e => {
-        const p = e.features[0].properties;
-        new maplibregl.Popup({ maxWidth: '260px' }).setLngLat(e.lngLat).setHTML(
-          `<strong>${esc(p.nafn)}</strong> <small>(${esc(p.haed)} m)</small><br>` +
-          `Vindur ${fmt(+p.vindur)} m/s ${esc(p.attTxt || '')} · hviður ${fmt(+p.hvida)} m/s<br>` +
-          `Hiti ${fmt(+p.hiti, 1)} °C · veghiti ${fmt(+p.veghiti, 1)} °C<br><small>Mælt ${esc(p.timi)} · Vegagerðin</small>`).addTo(map);
+      // Ósýnilegur, stærri hringur svo auðvelt sé að hitta punktinn með mús eða fingri.
+      map.addLayer({ id: 'vv-hit', type: 'circle', source: 'vegavedur', paint: { 'circle-radius': 13, 'circle-opacity': 0 } });
+      // Kubbur með gildum birtist þegar músin fer yfir punkt (eða við snertingu í síma).
+      const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'vv-pop', maxWidth: '260px' });
+      const showPop = e => {
+        const f = e.features[0];
+        pop.setLngLat(f.geometry.coordinates).setHTML(vvHtml(f.properties)).addTo(map);
+      };
+      map.on('mousemove', 'vv-hit', e => { map.getCanvas().style.cursor = 'pointer'; showPop(e); });
+      map.on('mouseleave', 'vv-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
+      map.on('click', e => {
+        const f = map.getLayer('vv-hit') && map.getLayoutProperty('vv-hit', 'visibility') !== 'none'
+          ? map.queryRenderedFeatures(e.point, { layers: ['vv-hit'] }) : [];
+        if (f.length) showPop({ features: f }); else pop.remove();
       });
-      map.on('mouseenter', 'vv-dot', () => { map.getCanvas().style.cursor = 'pointer'; });
-      map.on('mouseleave', 'vv-dot', () => { map.getCanvas().style.cursor = ''; });
     } catch (e) {
       vgInfo.vedur = null;
       $('stadStatus').textContent = 'Vegaveður er ekki tiltækt í augnablikinu.';
@@ -659,6 +667,25 @@ async function renderAurora() {
     `<br><small>${dark ? 'Dimmt á þessum tíma.' : 'Bjart á þessum tíma – norðurljós sjást ekki.'} Grænn flötur: líkur á norðurljósum núna (NOAA).` +
     ` Skoðaðu skýjahulu til að sjá hvar heiðskírt er.</small>`;
   badge.hidden = false;
+}
+
+// Kubbur fyrir veðurstöð Vegagerðarinnar: hiti, vindur (hviður), umferð og nánari upplýsingar.
+const thousands = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+function vvHtml(p) {
+  const num = v => (v === null || v === undefined || v === '' || v === 'null') ? NaN : +v;
+  const temp = num(p.hiti), wind = num(p.vindur), gust = num(p.hvida), att = num(p.att), road = num(p.veghiti);
+  const level = gust >= 25 ? 'g3' : gust >= 20 ? 'g2' : gust >= 15 ? 'g1' : '';
+  const arrow = Number.isFinite(att)
+    ? `<svg class="vv-arr" viewBox="-6 -8 12 16" style="transform:rotate(${(att + 180) % 360}deg)"><path d="M-1.6 6V-1.5H-4L0-7L4-1.5H1.6V6Z"/></svg>` : '';
+  let html = `<div class="vv-row"><span class="vv-t${temp < 0 ? ' neg' : ''}">${fmt(temp)}°</span>${arrow}` +
+    `<span class="vv-w ${level}">${fmt(wind)}${Number.isFinite(gust) ? ` <small>(${fmt(gust)})</small>` : ''}</span></div>`;
+  const u10 = num(p.umf10), usum = num(p.umfSum);
+  if (Number.isFinite(usum)) html += `<div class="vv-row vv-umf" title="Bílar síðustu 10 mínútur / það sem af er degi">` +
+    `<svg viewBox="0 0 24 24"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11v6h-2v2h-2v-2H9v2H7v-2H5zM7 12.5a1.2 1.2 0 1 0 0 .1zm10 0a1.2 1.2 0 1 0 0 .1zM7.2 10h9.6l-1-3H8.2z"/></svg>` +
+    `${Number.isFinite(u10) ? u10 : '—'} / ${thousands(usum)}</div>`;
+  html += `<div class="vv-meta"><strong>${esc(p.nafn)}</strong>${p.haed ? ` · ${esc(p.haed)} m` : ''}` +
+    `${Number.isFinite(road) ? `<br>Veghiti ${fmt(road, 1)}°` : ''}<br>Mælt ${esc(String(p.timi || '').slice(11, 16))} · Vegagerðin</div>`;
+  return html;
 }
 
 // ---------- Stjórntæki: lög, svæði, sjónarhorn ----------

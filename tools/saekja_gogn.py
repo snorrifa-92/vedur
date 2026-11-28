@@ -198,6 +198,7 @@ def main():
             "haed": s.get("Haed"), "timi": s.get("Dags"), "att": s.get("Vindatt"), "attTxt": s.get("VindattAsc"),
             "vindur": r1(s.get("Vindhradi")), "hvida": r1(s.get("Vindhvida")), "hiti": r1(s.get("Hiti")),
             "veghiti": r1(s.get("Veghiti")), "raki": r1(s.get("Raki")),
+            "umf10": s.get("Umf10Min"), "umfSum": s.get("UmfSum"),   # bílar síðustu 10 mín. / það sem af er degi
         })
     with open(os.path.join(out_dir, "vegavedur.json"), "w", encoding="utf-8") as f:
         json.dump({"sott": now, "stodvar": stations}, f, ensure_ascii=False, separators=(",", ":"))
