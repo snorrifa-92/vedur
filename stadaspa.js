@@ -482,7 +482,7 @@ function buildControls() {
     };
     box.appendChild(lab);
   }
-  const legend = $('faerdLegend'), grid = legend.querySelector('.lg');
+  const legend = $('faerdLegend'), grid = legend.querySelector('.lg') || legend;
   const seen = new Set();
   for (const [, label, color] of FAERD) {
     if (seen.has(label)) continue;
