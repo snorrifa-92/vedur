@@ -116,7 +116,7 @@ def fetch_grid(out_dir):
         with open(path, encoding="utf-8") as f:
             old = json.load(f)
         age = time.time() - datetime.strptime(old["sott"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-        if age < GRID_MAX_AGE:
+        if age < GRID_MAX_AGE and "models" in old:   # eldra snið (aðeins HARMONIE) er sótt aftur strax
             print(f"Spánet er {age / 60:.0f} mín. gamalt; ekki sótt aftur.")
             return
     except Exception:  # noqa: BLE001
