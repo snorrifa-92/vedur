@@ -32,7 +32,7 @@ const LAYERS_KEY = 'vedur.kort.log', VIEW_KEY = 'vedur.kort.sjonarhorn';
 const LAYER_DEFS = [
   ['spa', 'Veðurspá á stöðvum', true], ['ornefni', 'Örnefni', true], ['vegir', 'Vegir', true],
   ['landslag', 'Landslag', true], ['faerd', 'Færð á vegum', false], ['vegavedur', 'Vegaveður (mælingar núna)', false],
-  ['nordurljos', 'Norðurljós (NOAA)', false],
+  ['nordurljos', 'Norðurljósaspá', false],
 ];
 // Litaðir veðurfletir úr spáneti (data/net.json). Aðeins einn í einu.
 const FIELDS = [['', 'Enginn'], ['vindur', 'Vindur'], ['urkoma', 'Úrkoma'], ['hiti', 'Hiti'], ['sky', 'Skýjahula']];
@@ -42,12 +42,12 @@ const RAMPS = {
     [3, [246, 239, 181, 140]], [8, [245, 199, 106, 150]], [13, [239, 143, 61, 165]], [20, [212, 72, 43, 175]]] },
   urkoma: { unit: 'mm/klst', title: 'Úrkoma', stops: [[0.05, [190, 235, 170, 0]], [0.1, [185, 232, 165, 120]], [0.5, [140, 214, 120, 155]], [1, [63, 181, 74, 175]],
     [2, [30, 143, 110, 185]], [4, [43, 183, 209, 195]], [8, [42, 100, 214, 205]], [15, [138, 60, 201, 215]]] },
-  vindur: { unit: 'm/s', title: 'Vindur', stops: [[0, [127, 209, 200, 110]], [5, [79, 183, 179, 140]], [10, [90, 160, 216, 150]], [15, [125, 106, 214, 165]],
-    [20, [176, 76, 196, 178]], [25, [224, 71, 91, 188]], [30, [240, 139, 45, 198]]] },
+  // Vindur: logn nánast gegnsætt, síðan grænt → gult (stinningskaldi) → appelsínugult → rautt (stormur) → fjólublátt (rok/ofsaveður).
+  vindur: { unit: 'm/s', title: 'Vindur', stops: [[0, [170, 220, 205, 30]], [4, [140, 210, 165, 85]], [8, [190, 222, 100, 135]], [12, [250, 205, 60, 170]],
+    [16, [245, 135, 40, 195]], [20, [225, 45, 45, 212]], [25, [185, 25, 115, 225]], [30, [105, 25, 145, 235]]] },
   // Skýjahula í fjólubláum lit svo hún sjáist vel á ljósu kortinu; heiðskírt er gegnsætt.
   sky: { unit: '%', title: 'Skýjahula', stops: [[10, [88, 70, 150, 0]], [30, [88, 70, 150, 45]], [55, [92, 74, 152, 105]], [80, [96, 80, 150, 150]], [100, [100, 88, 148, 185]]] },
 };
-const AURORA_STOPS = [[8, [60, 220, 120, 0]], [15, [60, 220, 120, 45]], [30, [80, 240, 130, 95]], [50, [150, 255, 120, 140]], [80, [255, 240, 120, 175]]];
 const FAERD = [
   ['GREIDFAERT', 'Greiðfært', '#2f9e44'], ['HALKUBLETTIR', 'Hálkublettir', '#4dabf7'], ['HALKA', 'Hált', '#1c5fd1'],
   ['FLUGHALT', 'Flughált', '#9c36b5'], ['SNJOTHEKJA', 'Snjóþekja', '#7c8fa6'], ['KRAP', 'Krap', '#12b886'],
@@ -210,7 +210,8 @@ function rebuildTimes() {
   if (!times.length) return;
   $('stadSlider').max = (times[times.length - 1] - times[0]) / HOUR;
   buildTicks();
-  idx = keep && times.includes(keep) ? times.indexOf(keep) : nowIndex();
+  // Haldið er í valinn tíma nema hann sé liðinn; þá er farið á „núna“.
+  idx = keep && keep >= Date.now() - HOUR && times.includes(keep) ? times.indexOf(keep) : nowIndex();
 }
 function nearestIndex(h) {
   let best = 0;
@@ -433,6 +434,7 @@ async function ensureFaerd() {
     try {
       const data = await getData('faerd.json');
       vgInfo.faerd = data.sott ? hhmmLocal(data.sott) : null;
+      faerdAt = Date.now();
       const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
       map.addSource('faerd', { type: 'geojson', data, attribution: 'Færð: <a href="https://umferdin.is">Vegagerðin</a>' });
       map.addLayer({ id: 'faerd', type: 'line', source: 'faerd', layout: { 'line-cap': 'round', 'line-join': 'round', visibility: layers.faerd ? 'visible' : 'none' },
@@ -461,7 +463,37 @@ async function ensureFaerd() {
   return faerdLoading;
 }
 
-let vvLoading = null;
+let vvLoading = null, faerdAt = 0, vvAt = 0, gridAt = 0;
+const vvCollection = data => ({ type: 'FeatureCollection', features: data.stodvar.filter(s => s.vindur !== null || s.hiti !== null).map(s => ({
+  type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
+  properties: { ...s, g: s.hvida ?? s.vindur ?? 0 } })) });
+
+// Uppfærir öll gögn kortsins þegar komið er aftur að síðunni eða hún hefur staðið opin lengi:
+// staðaspár eftir 30 mín., færð og vegaveður eftir 15 mín., veðurfletir eftir 30 mín., norðurljós eftir klst.
+let refreshing = false;
+async function refreshAll() {
+  if (refreshing || document.hidden || $('view-stadaspa').hidden) return;
+  refreshing = true;
+  try {
+    const now = Date.now();
+    if (times.length && now - fetchedAt > 30 * 60e3) await loadForecasts(true);
+    else if (times.length && times[idx] < now - HOUR) show(nowIndex());   // valinn tími liðinn: fara á „núna“
+    if (!mapReady) return;
+    if (map.getSource('faerd') && now - faerdAt > 15 * 60e3) {
+      try { const d = await getData('faerd.json'); map.getSource('faerd').setData(d); vgInfo.faerd = d.sott ? hhmmLocal(d.sott) : null; faerdAt = now; } catch {}
+    }
+    if (map.getSource('vegavedur') && now - vvAt > 15 * 60e3) {
+      try { const d = await getData('vegavedur.json'); map.getSource('vegavedur').setData(vvCollection(d)); vgInfo.vedur = d.sott ? hhmmLocal(d.sott) : null; vvAt = now; } catch {}
+    }
+    if (grid && now - gridAt > 30 * 60e3) { grid = null; frameCache.clear(); renderField(); }
+    if (aurora && now - auroraAt > 60 * 60e3) { aurora = null; renderAurora(); }
+    updateStatus();
+  } finally {
+    refreshing = false;
+  }
+}
+document.addEventListener('visibilitychange', refreshAll);
+setInterval(refreshAll, 5 * 60e3);
 async function ensureVegavedur() {
   if (map.getLayer('vv-dot')) { for (const id of ['vv-dot', 'vv-hit']) map.setLayoutProperty(id, 'visibility', 'visible'); return; }
   if (vvLoading) return vvLoading;
@@ -469,9 +501,8 @@ async function ensureVegavedur() {
     try {
       const data = await getData('vegavedur.json');
       vgInfo.vedur = data.sott ? hhmmLocal(data.sott) : null;
-      const fc = { type: 'FeatureCollection', features: data.stodvar.filter(s => s.vindur !== null || s.hiti !== null).map(s => ({
-        type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
-        properties: { ...s, lbl: `${fmt(s.vindur)} (${fmt(s.hvida)})`, g: s.hvida ?? s.vindur ?? 0 } })) };
+      vvAt = Date.now();
+      const fc = vvCollection(data);
       map.addSource('vegavedur', { type: 'geojson', data: fc, attribution: 'Vegaveður: <a href="https://umferdin.is">Vegagerðin</a>' });
       map.addLayer({ id: 'vv-dot', type: 'circle', source: 'vegavedur', paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 10, 6],
@@ -510,6 +541,7 @@ async function ensureGrid() {
   if (grid) return grid;
   if (!gridLoading) gridLoading = getData('net.json').then(g => {
     g.timeMs = g.times.map(t => Date.parse(t));
+    gridAt = Date.now();
     return (grid = g);
   }).catch(() => null).finally(() => { gridLoading = null; });
   return gridLoading;
@@ -631,65 +663,73 @@ function showLegend(ramp, note) {
   const legend = $('fieldLegend');
   const stops = ramp.stops.filter(s => s[1][3] > 0 || s === ramp.stops[ramp.stops.length - 1]);
   const grad = stops.map((s, i) => `rgba(${s[1][0]},${s[1][1]},${s[1][2]},${Math.max(0.35, s[1][3] / 255)}) ${(i / (stops.length - 1) * 100).toFixed(0)}%`).join(',');
+  // Kvarðinn sýnir öll litaskil, staðsett í réttu hlutfalli.
+  const lo = stops[0][0], hi = stops[stops.length - 1][0];
+  const grad2 = stops.map(s => `rgba(${s[1][0]},${s[1][1]},${s[1][2]},${Math.max(0.35, s[1][3] / 255)}) ${((s[0] - lo) / (hi - lo) * 100).toFixed(0)}%`).join(',');
+  const labels = stops.map((s, i) => `<span style="left:${((s[0] - lo) / (hi - lo) * 100).toFixed(1)}%">${fmt(s[0], 1)}${i === stops.length - 1 ? '+' : ''}</span>`).join('');
   legend.innerHTML = `<div class="fl-title">${ramp.title} <small>(${ramp.unit})</small></div>` +
-    `<div class="fl-bar" style="background:linear-gradient(90deg,${grad})"></div>` +
-    `<div class="fl-lbl"><span>${fmt(stops[0][0], 1)}</span><span>${fmt(stops[Math.floor(stops.length / 2)][0], 1)}</span><span>${fmt(stops[stops.length - 1][0], 1)}+</span></div>` +
-    `<div class="fl-note">${esc(note)}</div>`;
+    `<div class="fl-bar" style="background:linear-gradient(90deg,${grad2 || grad})"></div>` +
+    `<div class="fl-lbl">${labels}</div><div class="fl-note">${esc(note)}</div>`;
   legend.hidden = false;
 }
 const fmtTime = ms => { const d = new Date(ms); return `${WEEKDAYS[d.getUTCDay()].toLowerCase()}. ${d.getUTCDate()}. ${MONTHS[d.getUTCMonth()]} kl. ${pad(d.getUTCHours())}:00`; };
 
 // ---------- Norðurljós (NOAA SWPC) ----------
-let aurora = null, auroraLoading = null;
+// Norðurljósaspá eins og hjá Veðurstofunni: virkni á kvarðanum 0–9 fyrir valinn tíma + skýjahula á kortinu.
+// Virkni: 3 daga Kp-spá NOAA (3 klst. bil); lengra fram: 27 daga horfur NOAA (hæsta Kp dagsins).
+let aurora = null, auroraLoading = null, auroraAt = 0;
 async function ensureAurora() {
   if (aurora) return aurora;
   if (!auroraLoading) auroraLoading = (async () => {
-    const [ov, kp] = await Promise.all([
-      fetch('https://services.swpc.noaa.gov/json/ovation_aurora_latest.json').then(r => r.json()),
-      fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json').then(r => r.json()).catch(() => []),
+    const [kp, outlook] = await Promise.all([
+      fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json', { cache: 'no-store' }).then(r => r.json()).catch(() => []),
+      fetch('https://services.swpc.noaa.gov/text/27-day-outlook.txt', { cache: 'no-store' }).then(r => r.text()).catch(() => ''),
     ]);
-    // 1° net yfir Ísland og nágrenni (lengd -35..-5, breidd 58..73)
-    const g = { lat0: 58, dlat: 1, nlat: 16, lon0: -35, dlon: 1, nlon: 31 };
-    const vals = new Uint8Array(g.nlat * g.nlon).fill(0);
-    for (const [lon, lat, v] of ov.coordinates) {
-      const lo = lon > 180 ? lon - 360 : lon;
-      const i = lat - g.lat0, k = lo - g.lon0;
-      if (i >= 0 && i < g.nlat && k >= 0 && k < g.nlon) vals[i * g.nlon + k] = Math.min(254, v);
-    }
-    const kpRows = (Array.isArray(kp) ? kp : []).map(r => Array.isArray(r) ? { time_tag: r[0], kp: +r[1], observed: r[2] } : r)
+    const rows = (Array.isArray(kp) ? kp : []).map(r => Array.isArray(r) ? { time_tag: r[0], kp: +r[1], observed: r[2] } : r)
       .filter(r => r && r.time_tag && Number.isFinite(+r.kp)).map(r => ({ t: Date.parse(r.time_tag + 'Z'), kp: +r.kp, obs: r.observed }));
-    return (aurora = { g, vals, forecastTime: ov['Forecast Time'], kp: kpRows });
+    const daily = {};   // 'YYYY-MM-DD' -> hæsta Kp dagsins
+    const MON = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
+    for (const line of outlook.split('\n')) {
+      const m = line.match(/^(\d{4}) (\w{3}) (\d{2})\s+\d+\s+\d+\s+(\d+)/);
+      if (m && MON[m[2]]) daily[`${m[1]}-${MON[m[2]]}-${m[3]}`] = +m[4];
+    }
+    if (!rows.length && !Object.keys(daily).length) throw new Error('engin gögn');
+    auroraAt = Date.now();
+    return (aurora = { kp: rows, daily });
   })().catch(() => null).finally(() => { auroraLoading = null; });
   return auroraLoading;
 }
-// Norðurljósaspá: virkni (Kp) fyrir hvern tíma + skýjahula fyrir hvern tíma (eins og hjá Veðurstofunni).
-// Græni flöturinn (OVATION) er aðeins spá fyrir næstu ~30–90 mín., svo hann birtist bara nálægt „núna“.
+const KP_LEVELS = [[3, 'Lítil virkni'], [5, 'Meðalvirkni'], [7, 'Mikil virkni'], [10, 'Mjög mikil virkni']];
 async function renderAurora() {
   if (!mapReady) return;
   const badge = $('kpBadge');
-  if (!layers.nordurljos) { hideLayer('nordurljos'); badge.hidden = true; return; }
+  if (!layers.nordurljos) { badge.hidden = true; return; }
   const a = await ensureAurora();
   if (!a) { badge.hidden = false; badge.textContent = 'Norðurljósaspá NOAA er ekki tiltæk í augnablikinu.'; return; }
   const t = times[idx] ?? Date.now();
-  const ovTime = Date.parse(a.forecastTime) || Date.now();
-  const isNow = Math.abs(t - ovTime) <= 1.5 * HOUR || Math.abs(t - Date.now()) <= 1.5 * HOUR;
-  if (isNow) setImageLayer('nordurljos', rasterize(a.g, a.vals, b => b, AURORA_STOPS, 10), 0.8);
-  else hideLayer('nordurljos');
-
   const last = a.kp[a.kp.length - 1];
-  const row = last && t < last.t + 3 * HOUR ? a.kp.filter(r => r.t <= t).pop() : null;
-  const kp = row?.kp;
-  const level = kp == null ? '' : kp < 1 ? 'lítil virkni' : kp < 2 ? 'fremur lítil virkni' : kp < 3 ? 'meðalvirkni' : kp < 5 ? 'mikil virkni' : 'segulstormur';
+  let kp = null, source = '';
+  if (last && t >= a.kp[0].t && t < last.t + 3 * HOUR) {
+    const row = a.kp.filter(r => r.t <= t).pop();
+    kp = row.kp; source = row.obs === 'observed' ? 'mælt (NOAA)' : 'spá NOAA';
+  } else {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (a.daily[d] != null) { kp = a.daily[d]; source = 'langtímahorfur NOAA – hæsta gildi dagsins'; }
+  }
   const dark = !sunUp(64.9, -19, t);
-  const lines = [];
-  lines.push(kp == null
-    ? `<strong>Norðurljós</strong> · Kp-spá NOAA nær aðeins til ${last ? fmtTime(last.t + 3 * HOUR) : '—'}`
-    : `<strong>Norðurljós</strong> · virkni <strong>Kp ${fmt(kp, 1)}</strong> af 9 (${row.obs === 'observed' ? 'mælt' : 'spá'}) – ${level}`);
-  lines.push(`<small>${dark ? '🌙 Dimmt á þessum tíma.' : '☀️ Bjart á þessum tíma – norðurljós sjást ekki.'} ` +
-    `${field === 'sky' ? 'Fjólublátt = skýjað; norðurljós sjást þar sem heiðskírt er.' : 'Veldu skýjahulu til að sjá hvar heiðskírt er.'}</small>`);
-  lines.push(`<small>${isNow ? `Grænn flötur: líkur á norðurljósum næsta hálftímann (NOAA, ${fmtTime(ovTime)}).`
-    : 'Grænn flötur (líkur á norðurljósum) er aðeins til fyrir líðandi stund.'}</small>`);
-  badge.innerHTML = lines.join('<br>');
+  const d = new Date(t);
+  const head = `${WEEKDAYS_LONG[d.getUTCDay()]} kl. ${pad(d.getUTCHours())}:00`;
+  if (kp == null) {
+    badge.innerHTML = `<div class="kp-head">Norðurljós · ${head}</div><small>Engin spá um norðurljós nær til þessa tíma.</small>`;
+  } else {
+    const k = Math.max(0, Math.min(9, Math.round(kp)));
+    const label = KP_LEVELS.find(([max]) => k < max)[1];
+    const scale = Array.from({ length: 10 }, (_, i) => `<span class="${i === k ? 'on' : ''}">${i}</span>`).join('');
+    badge.innerHTML = `<div class="kp-head">Spá um norðurljós · ${head}</div><div class="kp-scale">${scale}</div>` +
+      `<div class="kp-label">${label}</div>` +
+      `<small>${dark ? '🌙 Dimmt' : '☀️ Bjart – norðurljós sjást ekki'} · ${field === 'sky' ? 'fjólublátt á korti = skýjað' : 'veldu skýjahulu til að sjá hvar heiðskírt er'}` +
+      `<br>Kp ${fmt(kp, 1)}, ${source}</small>`;
+  }
   badge.hidden = false;
 }
 
@@ -804,7 +844,7 @@ window.viewHooks = window.viewHooks || {};
 window.viewHooks.stadaspa = () => {
   if (!map) initMap();
   else map.resize();
-  if (!times.length || Date.now() - fetchedAt > 30 * 60e3) loadForecasts(Date.now() - fetchedAt > 30 * 60e3 && times.length > 0);
-  else { buildTicks(); show(idx); }
+  if (!times.length) loadForecasts(false);
+  else { buildTicks(); show(idx); refreshAll(); }
 };
 })();

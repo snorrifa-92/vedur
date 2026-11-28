@@ -45,7 +45,7 @@ async function findRun(model) {
   return null;
 }
 
-let frames = [], idx = 0, loaded = false, playTimer = null, cards = [];
+let frames = [], idx = 0, loaded = false, loadedAt = 0, playTimer = null, cards = [];
 
 function buildFrames(igRun, ecmRun) {
   const out = [];
@@ -195,6 +195,8 @@ function play() {
 
 async function load() {
   loaded = true;
+  loadedAt = Date.now();
+  stop();
   $('kortStatus').textContent = 'Leita að nýjustu kortum…';
   buildCards();
   const [igRun, ecmRun] = await Promise.all([findRun(MODELS.ig), findRun(MODELS.ecm)]);
@@ -220,7 +222,7 @@ function setView(view) {
   for (const v of VIEWS) $('view-' + v).hidden = v !== view;
   document.body.classList.toggle('wide', view === 'kort');
   if (view !== 'kort') stop();
-  if (view === 'kort' && !loaded) load();
+  if (view === 'kort' && (!loaded || Date.now() - loadedAt > 30 * 60e3)) load();   // leita að nýrri keyrslu eftir 30 mín.
   else if (view === 'kort' && frames.length) buildTicks();
   window.viewHooks?.[view]?.();
   try { localStorage.setItem('sparit.view', view); } catch {}
@@ -241,6 +243,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') setFocus(null);
 });
 new ResizeObserver(() => { if (frames.length && !$('view-kort').hidden) buildTicks(); }).observe($('kortTicks'));
+// Ef síðan hefur staðið opin er leitað að nýrri keyrslu þegar komið er aftur að henni.
+const refreshKort = () => { if (!document.hidden && !$('view-kort').hidden && loaded && Date.now() - loadedAt > 30 * 60e3) load(); };
+document.addEventListener('visibilitychange', refreshKort);
+setInterval(refreshKort, 5 * 60e3);
 setupDrag();
 
 // Staðaspár (fyrsti flipinn) er aðalsíðan; slóð með #sparit eða #kort opnar þann flipa beint.
