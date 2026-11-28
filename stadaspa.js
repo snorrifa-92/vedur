@@ -44,7 +44,8 @@ const RAMPS = {
     [2, [30, 143, 110, 185]], [4, [43, 183, 209, 195]], [8, [42, 100, 214, 205]], [15, [138, 60, 201, 215]]] },
   vindur: { unit: 'm/s', title: 'Vindur', stops: [[0, [127, 209, 200, 110]], [5, [79, 183, 179, 140]], [10, [90, 160, 216, 150]], [15, [125, 106, 214, 165]],
     [20, [176, 76, 196, 178]], [25, [224, 71, 91, 188]], [30, [240, 139, 45, 198]]] },
-  sky: { unit: '%', title: 'Skýjahula', stops: [[0, [110, 118, 132, 0]], [25, [110, 118, 132, 25]], [60, [104, 110, 124, 100]], [100, [92, 98, 110, 165]]] },
+  // Skýjahula í fjólubláum lit svo hún sjáist vel á ljósu kortinu; heiðskírt er gegnsætt.
+  sky: { unit: '%', title: 'Skýjahula', stops: [[10, [88, 70, 150, 0]], [30, [88, 70, 150, 45]], [55, [92, 74, 152, 105]], [80, [96, 80, 150, 150]], [100, [100, 88, 148, 185]]] },
 };
 const AURORA_STOPS = [[8, [60, 220, 120, 0]], [15, [60, 220, 120, 45]], [30, [80, 240, 130, 95]], [50, [150, 255, 120, 140]], [80, [255, 240, 120, 175]]];
 const FAERD = [
@@ -559,7 +560,8 @@ function rasterize(g, values, scaleFn, stops, S = 8) {
 function setImageLayer(id, image, opacity) {
   if (map.getSource(id)) { map.getSource(id).updateImage(image); map.setLayoutProperty(id, 'visibility', 'visible'); return; }
   const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
-  const before = id === 'flotur' ? (map.getLayer('nordurljos') ? 'nordurljos' : map.getLayer('faerd') ? 'faerd' : firstSymbol)
+  // Röð: norðurljós neðst, veðurflötur (t.d. ský) ofan á þeim, síðan færð og örnefni.
+  const before = id === 'nordurljos' ? (map.getLayer('flotur') ? 'flotur' : map.getLayer('faerd') ? 'faerd' : firstSymbol)
     : (map.getLayer('faerd') ? 'faerd' : firstSymbol);
   map.addSource(id, { type: 'image', ...image });
   map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, before);
@@ -660,21 +662,34 @@ async function ensureAurora() {
   })().catch(() => null).finally(() => { auroraLoading = null; });
   return auroraLoading;
 }
+// Norðurljósaspá: virkni (Kp) fyrir hvern tíma + skýjahula fyrir hvern tíma (eins og hjá Veðurstofunni).
+// Græni flöturinn (OVATION) er aðeins spá fyrir næstu ~30–90 mín., svo hann birtist bara nálægt „núna“.
 async function renderAurora() {
   if (!mapReady) return;
   const badge = $('kpBadge');
   if (!layers.nordurljos) { hideLayer('nordurljos'); badge.hidden = true; return; }
   const a = await ensureAurora();
   if (!a) { badge.hidden = false; badge.textContent = 'Norðurljósaspá NOAA er ekki tiltæk í augnablikinu.'; return; }
-  setImageLayer('nordurljos', rasterize(a.g, a.vals, b => b, AURORA_STOPS, 10), 0.8);
   const t = times[idx] ?? Date.now();
-  const row = a.kp.filter(r => r.t <= t).pop();
+  const ovTime = Date.parse(a.forecastTime) || Date.now();
+  const isNow = Math.abs(t - ovTime) <= 1.5 * HOUR || Math.abs(t - Date.now()) <= 1.5 * HOUR;
+  if (isNow) setImageLayer('nordurljos', rasterize(a.g, a.vals, b => b, AURORA_STOPS, 10), 0.8);
+  else hideLayer('nordurljos');
+
+  const last = a.kp[a.kp.length - 1];
+  const row = last && t < last.t + 3 * HOUR ? a.kp.filter(r => r.t <= t).pop() : null;
   const kp = row?.kp;
-  const level = kp == null ? '' : kp < 1 ? 'lítil virkni' : kp < 3 ? 'norðurljós möguleg' : kp < 5 ? 'mikil virkni' : 'segulstormur – góðar líkur';
+  const level = kp == null ? '' : kp < 1 ? 'lítil virkni' : kp < 2 ? 'fremur lítil virkni' : kp < 3 ? 'meðalvirkni' : kp < 5 ? 'mikil virkni' : 'segulstormur';
   const dark = !sunUp(64.9, -19, t);
-  badge.innerHTML = `<strong>Norðurljós</strong> ${kp == null ? '' : `· Kp ${fmt(kp, 1)} (${row.obs === 'observed' ? 'mælt' : 'spá'}) · ${level}`}` +
-    `<br><small>${dark ? 'Dimmt á þessum tíma.' : 'Bjart á þessum tíma – norðurljós sjást ekki.'} Grænn flötur: líkur á norðurljósum núna (NOAA).` +
-    ` Skoðaðu skýjahulu til að sjá hvar heiðskírt er.</small>`;
+  const lines = [];
+  lines.push(kp == null
+    ? `<strong>Norðurljós</strong> · Kp-spá NOAA nær aðeins til ${last ? fmtTime(last.t + 3 * HOUR) : '—'}`
+    : `<strong>Norðurljós</strong> · virkni <strong>Kp ${fmt(kp, 1)}</strong> af 9 (${row.obs === 'observed' ? 'mælt' : 'spá'}) – ${level}`);
+  lines.push(`<small>${dark ? '🌙 Dimmt á þessum tíma.' : '☀️ Bjart á þessum tíma – norðurljós sjást ekki.'} ` +
+    `${field === 'sky' ? 'Fjólublátt = skýjað; norðurljós sjást þar sem heiðskírt er.' : 'Veldu skýjahulu til að sjá hvar heiðskírt er.'}</small>`);
+  lines.push(`<small>${isNow ? `Grænn flötur: líkur á norðurljósum næsta hálftímann (NOAA, ${fmtTime(ovTime)}).`
+    : 'Grænn flötur (líkur á norðurljósum) er aðeins til fyrir líðandi stund.'}</small>`);
+  badge.innerHTML = lines.join('<br>');
   badge.hidden = false;
 }
 
@@ -763,6 +778,7 @@ function setField(key) {
   const r = document.querySelector(`#fieldList input[value="${field}"]`);
   if (r) r.checked = true;
   renderField();
+  if (layers.nordurljos) renderAurora();
 }
 function areaBounds(area) {
   if (AREA_BOUNDS[area]) return AREA_BOUNDS[area];
