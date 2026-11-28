@@ -123,33 +123,62 @@ def fetch_grid(out_dir):
         pass
     print("Sæki spánet (Open-Meteo)…")
     lats, lons = grid_points()
-    body = urllib.parse.urlencode({
-        "latitude": ",".join(lats), "longitude": ",".join(lons),
-        "hourly": ",".join(GRID_VARS), "wind_speed_unit": "ms", "forecast_days": 4,
-        "models": "dmi_harmonie_arome_europe", "timezone": "GMT",
-    }).encode()
-    req = urllib.request.Request("https://api.open-meteo.com/v1/forecast", data=body,
-                                 headers={**UA, "Content-Type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(req, timeout=180) as r:
-        points = json.loads(r.read().decode("utf-8"))
+    # HARMONIE (2 km) fyrstu ~2–3 dagana, síðan ECMWF (9 km) út spátíma Veðurstofunnar (~10 dagar) – sama samsetning og í spáritinu.
+    models = [("dmi_harmonie_arome_europe", "HARMONIE"), ("ecmwf_ifs", "ECMWF")]
+    # Open-Meteo leyfir ~600 punkta á mínútu án endurgjalds, svo netið er sótt í tveimur hlutum með mínútu á milli.
+    points = []
+    half = (len(lats) + 1) // 2
+    for n, (la, lo) in enumerate([(lats[:half], lons[:half]), (lats[half:], lons[half:])]):
+        if n:
+            time.sleep(65)
+        body = urllib.parse.urlencode({
+            "latitude": ",".join(la), "longitude": ",".join(lo),
+            "hourly": ",".join(GRID_VARS), "wind_speed_unit": "ms", "forecast_days": 11,
+            "models": ",".join(m for m, _ in models), "timezone": "GMT",
+        }).encode()
+        req = urllib.request.Request("https://api.open-meteo.com/v1/forecast", data=body,
+                                     headers={**UA, "Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            points += json.loads(r.read().decode("utf-8"))
     times = points[0]["hourly"]["time"]
-    # Aðeins tímar þar sem líkanið hefur gildi
-    valid = [t for t in range(len(times)) if any(p["hourly"]["temperature_2m"][t] is not None for p in points[:50])]
+    now_h = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+    def has(model, t):
+        key = f"temperature_2m_{model}"
+        return any(p["hourly"].get(key, [None] * (t + 1))[t] is not None for p in points[:60])
+
+    # Velja ramma: HARMONIE á klukkustundar fresti þar sem það er til; síðan ECMWF á 3 klst. fresti
+    # fyrstu 6 sólarhringana og 6 klst. fresti eftir það (eins og spátímar Veðurstofunnar gisna).
+    frames_sel = []
+    for t, ts in enumerate(times):
+        dt = datetime.strptime(ts, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+        if has(models[0][0], t):
+            frames_sel.append((t, models[0]))
+            continue
+        lead = (dt - now_h).total_seconds() / 3600
+        step = 3 if lead <= 144 else 6
+        if dt.hour % step == 0 and has(models[1][0], t):
+            frames_sel.append((t, models[1]))
+
     out = {"sott": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **GRID,
-           "times": [times[t] + "Z" for t in valid], "vars": {}, "scale": {}}
+           "times": [times[t] + "Z" for t, _ in frames_sel], "models": [name for _, (_, name) in frames_sel],
+           "vars": {}, "scale": {}}
     for key, (name, scale, offset) in GRID_VARS.items():
         frames = []
-        for t in valid:
+        for t, (model, _) in frames_sel:
+            col = f"{key}_{model}"
             b = bytearray()
             for p in points:
-                v = p["hourly"][key][t]
+                v = p["hourly"][col][t]
                 b.append(255 if v is None else max(0, min(254, round(v * scale + offset))))
             frames.append(base64.b64encode(bytes(b)).decode("ascii"))
         out["vars"][name] = frames
         out["scale"][name] = [scale, offset]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
-    print(f"  {len(points)} punktar, {len(valid)} tímar")
+    n_h = sum(1 for _, (_, n) in frames_sel if n == "HARMONIE")
+    print(f"  {len(points)} punktar, {len(frames_sel)} tímar ({n_h} HARMONIE, {len(frames_sel) - n_h} ECMWF), "
+          f"til {out['times'][-1] if out['times'] else '—'}")
 
 
 def main():

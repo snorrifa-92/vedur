@@ -589,15 +589,18 @@ async function renderField() {
     const t = times[idx] ?? Date.now();
     let gi = -1, best = Infinity;
     g.timeMs.forEach((gt, i) => { const d = Math.abs(gt - t); if (d < best) { best = d; gi = i; } });
-    if (gi < 0 || best > 1.5 * HOUR) {
+    // Eftir HARMONIE eru rammar á 3–6 klst. fresti (ECMWF), svo næsti rammi innan 3 klst. er notaður.
+    if (gi < 0 || best > 3.1 * HOUR) {
       hideLayer('flotur', 'flotur-orvar');
-      showLegend(ramp, `Flöturinn nær aðeins til ${fmtTime(g.timeMs[g.timeMs.length - 1])} (HARMONIE).`);
+      showLegend(ramp, t > g.timeMs[g.timeMs.length - 1]
+        ? `Flöturinn nær aðeins til ${fmtTime(g.timeMs[g.timeMs.length - 1])}.` : 'Enginn flötur fyrir þennan tíma.');
       return;
     }
     const [scale, offset] = g.scale[field];
     setImageLayer('flotur', rasterize(g, gridFrame(field, gi), b => (b - offset) / scale, ramp.stops), field === 'sky' ? 1 : 0.85);
     if (field === 'vindur') renderArrows(g, gi); else hideLayer('flotur-orvar');
-    showLegend(ramp, `HARMONIE (DMI) · ${fmtTime(g.timeMs[gi])}`);
+    const model = g.models?.[gi] || 'HARMONIE';
+    showLegend(ramp, `${model === 'HARMONIE' ? 'HARMONIE (DMI, 2 km)' : 'ECMWF (9 km)'} · ${fmtTime(g.timeMs[gi])}`);
   } finally {
     fieldBusy = false;
     if (fieldPending) { fieldPending = false; renderField(); }
@@ -632,7 +635,7 @@ function showLegend(ramp, note) {
     `<div class="fl-note">${esc(note)}</div>`;
   legend.hidden = false;
 }
-const fmtTime = ms => { const d = new Date(ms); return `${WEEKDAYS[d.getUTCDay()].toLowerCase()}. kl. ${pad(d.getUTCHours())}:00`; };
+const fmtTime = ms => { const d = new Date(ms); return `${WEEKDAYS[d.getUTCDay()].toLowerCase()}. ${d.getUTCDate()}. ${MONTHS[d.getUTCMonth()]} kl. ${pad(d.getUTCHours())}:00`; };
 
 // ---------- Norðurljós (NOAA SWPC) ----------
 let aurora = null, auroraLoading = null;
