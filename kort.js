@@ -243,7 +243,7 @@ document.addEventListener('keydown', e => {
 new ResizeObserver(() => { if (frames.length && !$('view-kort').hidden) buildTicks(); }).observe($('kortTicks'));
 setupDrag();
 
-let initial = location.hash.slice(1);
-if (!VIEWS.includes(initial)) { try { initial = localStorage.getItem('sparit.view'); } catch {} }
-setView(VIEWS.includes(initial) ? initial : 'sparit');
+// Staðaspár (fyrsti flipinn) er aðalsíðan; slóð með #sparit eða #kort opnar þann flipa beint.
+const initial = location.hash.slice(1);
+setView(VIEWS.includes(initial) ? initial : VIEWS[0]);
 })();

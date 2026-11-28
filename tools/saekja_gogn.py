@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -84,10 +85,82 @@ def road_geometry(out_dir):
     return segs
 
 
+# ---------- Spánet yfir Ísland (fyrir litaða veðurfleti á kortinu) ----------
+# 25 x 40 punkta net (~17 x 15 km) úr HARMONIE (DMI) frá Open-Meteo. Sótt á 3 klst. fresti
+# (um 8.000 punktafyrirspurnir á dag, undir ókeypis mörkum Open-Meteo).
+GRID = {"lat0": 63.1, "dlat": 0.15, "nlat": 25, "lon0": -24.9, "dlon": 0.3, "nlon": 40}
+GRID_MAX_AGE = 3 * 3600
+# Hver breyta er geymd sem eitt bæti á punkt (255 = vantar): gildi = (bæti - offset) / scale
+GRID_VARS = {
+    "temperature_2m": ("hiti", 2, 100),       # °C, 0,5° nákvæmni, -50..+77
+    "precipitation": ("urkoma", 10, 0),       # mm/klst, 0,1 mm, 0..25,4
+    "wind_speed_10m": ("vindur", 4, 0),       # m/s, 0,25 m/s, 0..63,5
+    "wind_direction_10m": ("att", 0.7, 0),    # gráður, ~1,4° nákvæmni
+    "cloud_cover": ("sky", 2, 0),             # %, 0..100
+}
+
+
+def grid_points():
+    lats, lons = [], []
+    for i in range(GRID["nlat"]):
+        for k in range(GRID["nlon"]):
+            lats.append(f"{GRID['lat0'] + i * GRID['dlat']:.2f}")
+            lons.append(f"{GRID['lon0'] + k * GRID['dlon']:.2f}")
+    return lats, lons
+
+
+def fetch_grid(out_dir):
+    import base64
+    path = os.path.join(out_dir, "net.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+        age = time.time() - datetime.strptime(old["sott"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        if age < GRID_MAX_AGE:
+            print(f"Spánet er {age / 60:.0f} mín. gamalt; ekki sótt aftur.")
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    print("Sæki spánet (Open-Meteo)…")
+    lats, lons = grid_points()
+    body = urllib.parse.urlencode({
+        "latitude": ",".join(lats), "longitude": ",".join(lons),
+        "hourly": ",".join(GRID_VARS), "wind_speed_unit": "ms", "forecast_days": 4,
+        "models": "dmi_harmonie_arome_europe", "timezone": "GMT",
+    }).encode()
+    req = urllib.request.Request("https://api.open-meteo.com/v1/forecast", data=body,
+                                 headers={**UA, "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        points = json.loads(r.read().decode("utf-8"))
+    times = points[0]["hourly"]["time"]
+    # Aðeins tímar þar sem líkanið hefur gildi
+    valid = [t for t in range(len(times)) if any(p["hourly"]["temperature_2m"][t] is not None for p in points[:50])]
+    out = {"sott": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **GRID,
+           "times": [times[t] + "Z" for t in valid], "vars": {}, "scale": {}}
+    for key, (name, scale, offset) in GRID_VARS.items():
+        frames = []
+        for t in valid:
+            b = bytearray()
+            for p in points:
+                v = p["hourly"][key][t]
+                b.append(255 if v is None else max(0, min(254, round(v * scale + offset))))
+            frames.append(base64.b64encode(bytes(b)).decode("ascii"))
+        out["vars"][name] = frames
+        out["scale"][name] = [scale, offset]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(f"  {len(points)} punktar, {len(valid)} tímar")
+
+
 def main():
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "data"
     os.makedirs(out_dir, exist_ok=True)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    try:
+        fetch_grid(out_dir)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Spánet mistókst: {e}")
 
     segs = road_geometry(out_dir)
     print("Sæki færð…")

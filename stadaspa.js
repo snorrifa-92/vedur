@@ -26,7 +26,21 @@ const LAYERS_KEY = 'vedur.kort.log', VIEW_KEY = 'vedur.kort.sjonarhorn';
 const LAYER_DEFS = [
   ['spa', 'Veðurspá á stöðvum', true], ['ornefni', 'Örnefni', true], ['vegir', 'Vegir', true],
   ['landslag', 'Landslag', true], ['faerd', 'Færð á vegum', false], ['vegavedur', 'Vegaveður (mælingar núna)', false],
+  ['nordurljos', 'Norðurljós (NOAA)', false],
 ];
+// Litaðir veðurfletir úr spáneti (data/net.json). Aðeins einn í einu.
+const FIELDS = [['', 'Enginn'], ['vindur', 'Vindur'], ['urkoma', 'Úrkoma'], ['hiti', 'Hiti'], ['sky', 'Skýjahula']];
+const FIELD_KEY = 'vedur.kort.flotur';
+const RAMPS = {
+  hiti: { unit: '°C', title: 'Hiti', stops: [[-15, [75, 44, 145, 175]], [-8, [59, 111, 216, 165]], [-3, [127, 178, 240, 150]], [0, [220, 238, 246, 140]],
+    [3, [246, 239, 181, 140]], [8, [245, 199, 106, 150]], [13, [239, 143, 61, 165]], [20, [212, 72, 43, 175]]] },
+  urkoma: { unit: 'mm/klst', title: 'Úrkoma', stops: [[0.05, [190, 235, 170, 0]], [0.1, [185, 232, 165, 120]], [0.5, [140, 214, 120, 155]], [1, [63, 181, 74, 175]],
+    [2, [30, 143, 110, 185]], [4, [43, 183, 209, 195]], [8, [42, 100, 214, 205]], [15, [138, 60, 201, 215]]] },
+  vindur: { unit: 'm/s', title: 'Vindur', stops: [[0, [127, 209, 200, 110]], [5, [79, 183, 179, 140]], [10, [90, 160, 216, 150]], [15, [125, 106, 214, 165]],
+    [20, [176, 76, 196, 178]], [25, [224, 71, 91, 188]], [30, [240, 139, 45, 198]]] },
+  sky: { unit: '%', title: 'Skýjahula', stops: [[0, [110, 118, 132, 0]], [25, [110, 118, 132, 25]], [60, [104, 110, 124, 100]], [100, [92, 98, 110, 165]]] },
+};
+const AURORA_STOPS = [[8, [60, 220, 120, 0]], [15, [60, 220, 120, 45]], [30, [80, 240, 130, 95]], [50, [150, 255, 120, 140]], [80, [255, 240, 120, 175]]];
 const FAERD = [
   ['GREIDFAERT', 'Greiðfært', '#2f9e44'], ['HALKUBLETTIR', 'Hálkublettir', '#4dabf7'], ['HALKA', 'Hált', '#1c5fd1'],
   ['FLUGHALT', 'Flughált', '#9c36b5'], ['SNJOTHEKJA', 'Snjóþekja', '#7c8fa6'], ['KRAP', 'Krap', '#12b886'],
@@ -39,6 +53,10 @@ const byId = new Map(STATIONS.map(s => [s.id, s]));
 
 let layers = Object.fromEntries(LAYER_DEFS.map(([k, , d]) => [k, d]));
 try { Object.assign(layers, JSON.parse(localStorage.getItem(LAYERS_KEY)) || {}); } catch {}
+
+let field = '';
+try { field = localStorage.getItem(FIELD_KEY) || ''; } catch {}
+if (!RAMPS[field]) field = '';
 
 let map = null, mapReady = false, libPromise = null;
 const forecasts = {};                 // stöð -> { tími(ms): röð }
@@ -284,6 +302,8 @@ function show(i) {
   $('stadLead').textContent = atime ? `+${Math.round((t - atime) / HOUR)} klst.` : '';
   $('stadSlider').value = (t - times[0]) / HOUR;
   renderMarkers();
+  renderField();
+  if (layers.nordurljos) renderAurora();
 }
 function buildTicks() {
   const ticks = $('stadTicks');
@@ -384,6 +404,8 @@ function applyLayers() {
   $('faerdLegend').hidden = !layers.faerd;
   declutter();
   updateStatus();
+  renderField();
+  renderAurora();
 }
 
 const hhmmLocal = iso => { const d = new Date(iso); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
@@ -443,7 +465,7 @@ async function ensureVegavedur() {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 10, 6],
         'circle-color': ['step', ['get', 'g'], '#2f9e44', 15, '#f59f00', 20, '#f76707', 25, '#e03131', 30, '#862e9c'],
         'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
-      map.addLayer({ id: 'vv-text', type: 'symbol', source: 'vegavedur', minzoom: 6.3,
+      map.addLayer({ id: 'vv-text', type: 'symbol', source: 'vegavedur', minzoom: 7.2,
         layout: { 'text-field': ['get', 'lbl'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] },
         paint: { 'text-color': '#20262e', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
       map.on('click', 'vv-dot', e => {
@@ -466,6 +488,179 @@ async function ensureVegavedur() {
   return vvLoading;
 }
 
+// ---------- Litaðir veðurfletir ----------
+let grid = null, gridLoading = null;
+const frameCache = new Map();
+async function ensureGrid() {
+  if (grid) return grid;
+  if (!gridLoading) gridLoading = getData('net.json').then(g => {
+    g.timeMs = g.times.map(t => Date.parse(t));
+    return (grid = g);
+  }).catch(() => null).finally(() => { gridLoading = null; });
+  return gridLoading;
+}
+function gridFrame(name, gi) {
+  const key = name + gi;
+  if (!frameCache.has(key)) {
+    const bin = atob(grid.vars[name][gi]), a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    frameCache.set(key, a);
+  }
+  return frameCache.get(key);
+}
+function rampColor(stops, v) {
+  if (v <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    if (v <= stops[i][0]) {
+      const [v0, c0] = stops[i - 1], [v1, c1] = stops[i], f = (v - v0) / (v1 - v0);
+      return [0, 1, 2, 3].map(j => c0[j] + (c1[j] - c0[j]) * f);
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+const mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2));
+const invMercY = y => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / rad;
+// Teiknar reglulegt breiddar/lengdar-net sem mynd í Mercator-vörpun kortsins, með tvílínulegri brúun.
+function rasterize(g, values, scaleFn, stops, S = 8) {
+  const W = (g.nlon - 1) * S, H = (g.nlat - 1) * S;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d'), img = ctx.createImageData(W, H);
+  const latN = g.lat0 + (g.nlat - 1) * g.dlat, yN = mercY(latN), yS = mercY(g.lat0);
+  const val = (i, k) => { const b = values[i * g.nlon + k]; return b === 255 ? NaN : scaleFn(b); };
+  for (let py = 0; py < H; py++) {
+    const lat = invMercY(yN + (yS - yN) * (py + 0.5) / H);
+    const fi = Math.min(g.nlat - 1.0001, Math.max(0, (lat - g.lat0) / g.dlat)), i0 = Math.floor(fi), ti = fi - i0;
+    for (let px = 0; px < W; px++) {
+      const fk = Math.min(g.nlon - 1.0001, (px + 0.5) / S), k0 = Math.floor(fk), tk = fk - k0;
+      const v = (val(i0, k0) * (1 - tk) + val(i0, k0 + 1) * tk) * (1 - ti) + (val(i0 + 1, k0) * (1 - tk) + val(i0 + 1, k0 + 1) * tk) * ti;
+      if (Number.isNaN(v)) continue;
+      const c = rampColor(stops, v), o = (py * W + px) * 4;
+      img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = c[3];
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { url: canvas.toDataURL(), coordinates: [[g.lon0, latN], [g.lon0 + (g.nlon - 1) * g.dlon, latN], [g.lon0 + (g.nlon - 1) * g.dlon, g.lat0], [g.lon0, g.lat0]] };
+}
+function setImageLayer(id, image, opacity) {
+  if (map.getSource(id)) { map.getSource(id).updateImage(image); map.setLayoutProperty(id, 'visibility', 'visible'); return; }
+  const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+  const before = id === 'flotur' ? (map.getLayer('nordurljos') ? 'nordurljos' : map.getLayer('faerd') ? 'faerd' : firstSymbol)
+    : (map.getLayer('faerd') ? 'faerd' : firstSymbol);
+  map.addSource(id, { type: 'image', ...image });
+  map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, before);
+}
+function hideLayer(...ids) { for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); }
+
+function windArrowImage() {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const x = c.getContext('2d');
+  x.translate(16, 16); x.strokeStyle = 'rgba(20,28,38,.85)'; x.fillStyle = 'rgba(20,28,38,.85)'; x.lineWidth = 2.2; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(0, 11); x.lineTo(0, -8); x.stroke();
+  x.beginPath(); x.moveTo(0, -13); x.lineTo(-5, -5); x.lineTo(5, -5); x.closePath(); x.fill();
+  return x.getImageData(0, 0, 32, 32);
+}
+
+let fieldBusy = false, fieldPending = false;
+async function renderField() {
+  if (!mapReady) return;
+  const legend = $('fieldLegend');
+  if (!field) { hideLayer('flotur', 'flotur-orvar'); legend.hidden = true; return; }
+  if (fieldBusy) { fieldPending = true; return; }
+  fieldBusy = true;
+  try {
+    const g = await ensureGrid();
+    const ramp = RAMPS[field];
+    if (!g) { hideLayer('flotur', 'flotur-orvar'); showLegend(ramp, 'Veðurfletir eru ekki tiltækir í augnablikinu.'); return; }
+    const t = times[idx] ?? Date.now();
+    let gi = -1, best = Infinity;
+    g.timeMs.forEach((gt, i) => { const d = Math.abs(gt - t); if (d < best) { best = d; gi = i; } });
+    if (gi < 0 || best > 1.5 * HOUR) {
+      hideLayer('flotur', 'flotur-orvar');
+      showLegend(ramp, `Flöturinn nær aðeins til ${fmtTime(g.timeMs[g.timeMs.length - 1])} (HARMONIE).`);
+      return;
+    }
+    const [scale, offset] = g.scale[field];
+    setImageLayer('flotur', rasterize(g, gridFrame(field, gi), b => (b - offset) / scale, ramp.stops), field === 'sky' ? 1 : 0.85);
+    if (field === 'vindur') renderArrows(g, gi); else hideLayer('flotur-orvar');
+    showLegend(ramp, `HARMONIE (DMI) · ${fmtTime(g.timeMs[gi])}`);
+  } finally {
+    fieldBusy = false;
+    if (fieldPending) { fieldPending = false; renderField(); }
+  }
+}
+function renderArrows(g, gi) {
+  const spd = gridFrame('vindur', gi), dir = gridFrame('att', gi), [ss, so] = g.scale.vindur, [ds, dso] = g.scale.att;
+  const feats = [];
+  for (let i = 1; i < g.nlat; i += 3) for (let k = 1; k < g.nlon; k += 3) {
+    const s = spd[i * g.nlon + k], d = dir[i * g.nlon + k];
+    if (s === 255 || d === 255) continue;
+    feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon0 + k * g.dlon, g.lat0 + i * g.dlat] },
+      properties: { rot: ((d - dso) / ds + 180) % 360, s: (s - so) / ss } });
+  }
+  const data = { type: 'FeatureCollection', features: feats };
+  if (map.getSource('orvar')) { map.getSource('orvar').setData(data); map.setLayoutProperty('flotur-orvar', 'visibility', 'visible'); return; }
+  if (!map.hasImage('vindor')) map.addImage('vindor', windArrowImage());
+  map.addSource('orvar', { type: 'geojson', data });
+  const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+  map.addLayer({ id: 'flotur-orvar', type: 'symbol', source: 'orvar', layout: {
+    'icon-image': 'vindor', 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+    'icon-size': ['interpolate', ['linear'], ['get', 's'], 0, 0.45, 10, 0.7, 25, 1] },
+    paint: { 'icon-opacity': 0.55 } }, firstSymbol);
+}
+function showLegend(ramp, note) {
+  const legend = $('fieldLegend');
+  const stops = ramp.stops.filter(s => s[1][3] > 0 || s === ramp.stops[ramp.stops.length - 1]);
+  const grad = stops.map((s, i) => `rgba(${s[1][0]},${s[1][1]},${s[1][2]},${Math.max(0.35, s[1][3] / 255)}) ${(i / (stops.length - 1) * 100).toFixed(0)}%`).join(',');
+  legend.innerHTML = `<div class="fl-title">${ramp.title} <small>(${ramp.unit})</small></div>` +
+    `<div class="fl-bar" style="background:linear-gradient(90deg,${grad})"></div>` +
+    `<div class="fl-lbl"><span>${fmt(stops[0][0], 1)}</span><span>${fmt(stops[Math.floor(stops.length / 2)][0], 1)}</span><span>${fmt(stops[stops.length - 1][0], 1)}+</span></div>` +
+    `<div class="fl-note">${esc(note)}</div>`;
+  legend.hidden = false;
+}
+const fmtTime = ms => { const d = new Date(ms); return `${WEEKDAYS[d.getUTCDay()].toLowerCase()}. kl. ${pad(d.getUTCHours())}:00`; };
+
+// ---------- Norðurljós (NOAA SWPC) ----------
+let aurora = null, auroraLoading = null;
+async function ensureAurora() {
+  if (aurora) return aurora;
+  if (!auroraLoading) auroraLoading = (async () => {
+    const [ov, kp] = await Promise.all([
+      fetch('https://services.swpc.noaa.gov/json/ovation_aurora_latest.json').then(r => r.json()),
+      fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json').then(r => r.json()).catch(() => []),
+    ]);
+    // 1° net yfir Ísland og nágrenni (lengd -35..-5, breidd 58..73)
+    const g = { lat0: 58, dlat: 1, nlat: 16, lon0: -35, dlon: 1, nlon: 31 };
+    const vals = new Uint8Array(g.nlat * g.nlon).fill(0);
+    for (const [lon, lat, v] of ov.coordinates) {
+      const lo = lon > 180 ? lon - 360 : lon;
+      const i = lat - g.lat0, k = lo - g.lon0;
+      if (i >= 0 && i < g.nlat && k >= 0 && k < g.nlon) vals[i * g.nlon + k] = Math.min(254, v);
+    }
+    const kpRows = (Array.isArray(kp) ? kp : []).map(r => Array.isArray(r) ? { time_tag: r[0], kp: +r[1], observed: r[2] } : r)
+      .filter(r => r && r.time_tag && Number.isFinite(+r.kp)).map(r => ({ t: Date.parse(r.time_tag + 'Z'), kp: +r.kp, obs: r.observed }));
+    return (aurora = { g, vals, forecastTime: ov['Forecast Time'], kp: kpRows });
+  })().catch(() => null).finally(() => { auroraLoading = null; });
+  return auroraLoading;
+}
+async function renderAurora() {
+  if (!mapReady) return;
+  const badge = $('kpBadge');
+  if (!layers.nordurljos) { hideLayer('nordurljos'); badge.hidden = true; return; }
+  const a = await ensureAurora();
+  if (!a) { badge.hidden = false; badge.textContent = 'Norðurljósaspá NOAA er ekki tiltæk í augnablikinu.'; return; }
+  setImageLayer('nordurljos', rasterize(a.g, a.vals, b => b, AURORA_STOPS, 10), 0.8);
+  const t = times[idx] ?? Date.now();
+  const row = a.kp.filter(r => r.t <= t).pop();
+  const kp = row?.kp;
+  const level = kp == null ? '' : kp < 1 ? 'lítil virkni' : kp < 3 ? 'norðurljós möguleg' : kp < 5 ? 'mikil virkni' : 'segulstormur – góðar líkur';
+  const dark = !sunUp(64.9, -19, t);
+  badge.innerHTML = `<strong>Norðurljós</strong> ${kp == null ? '' : `· Kp ${fmt(kp, 1)} (${row.obs === 'observed' ? 'mælt' : 'spá'}) · ${level}`}` +
+    `<br><small>${dark ? 'Dimmt á þessum tíma.' : 'Bjart á þessum tíma – norðurljós sjást ekki.'} Grænn flötur: líkur á norðurljósum núna (NOAA).` +
+    ` Skoðaðu skýjahulu til að sjá hvar heiðskírt er.</small>`;
+  badge.hidden = false;
+}
+
 // ---------- Stjórntæki: lög, svæði, sjónarhorn ----------
 function buildControls() {
   const box = $('layerList');
@@ -477,10 +672,20 @@ function buildControls() {
     cb.onchange = () => {
       layers[key] = cb.checked;
       try { localStorage.setItem(LAYERS_KEY, JSON.stringify(layers)); } catch {}
+      // Norðurljós eru gagnslaus án skýjahulu, svo hún kviknar með ef enginn flötur er valinn.
+      if (key === 'nordurljos' && cb.checked && !field) setField('sky');
       applyLayers();
       if (key === 'spa' && cb.checked) lazyLoad();
     };
     box.appendChild(lab);
+  }
+  const fl = $('fieldList');
+  for (const [key, label] of FIELDS) {
+    const lab = document.createElement('label');
+    lab.innerHTML = `<input type="radio" name="flotur" value="${key}"> ${label}`;
+    lab.querySelector('input').checked = key === field;
+    lab.querySelector('input').onchange = () => setField(key);
+    fl.appendChild(lab);
   }
   const legend = $('faerdLegend'), grid = legend.querySelector('.lg') || legend;
   const seen = new Set();
@@ -515,6 +720,13 @@ function buildControls() {
     btn.textContent = 'Vistað ✓';
     setTimeout(() => { btn.innerHTML = html; }, 1800);
   };
+}
+function setField(key) {
+  field = RAMPS[key] ? key : '';
+  try { localStorage.setItem(FIELD_KEY, field); } catch {}
+  const r = document.querySelector(`#fieldList input[value="${field}"]`);
+  if (r) r.checked = true;
+  renderField();
 }
 function areaBounds(area) {
   if (AREA_BOUNDS[area]) return AREA_BOUNDS[area];

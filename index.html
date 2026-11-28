@@ -31,9 +31,13 @@
 
   /* Flipar */
   body.wide main { max-width: 1900px; }
-  .tabs { display: flex; gap: 4px; margin: -4px 0 12px; border-bottom: 1px solid var(--border); }
-  .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 8px 14px; font-weight: 600; color: var(--muted); }
-  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--rain); }
+  .tabs { display: flex; gap: 8px; margin: 0 0 16px; padding: 6px; background: #e8edf2; border-radius: 12px; }
+  .tabs button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 9px; background: transparent;
+    padding: 12px 16px; font-size: 18px; font-weight: 700; color: #3d4652; transition: background .15s, color .15s; }
+  .tabs button svg { width: 22px; height: 22px; flex: none; }
+  .tabs button:hover { background: rgba(255,255,255,.6); }
+  .tabs button[aria-selected="true"] { background: var(--rain); color: #fff; box-shadow: 0 2px 6px rgba(47,127,193,.35); }
+  @media (max-width: 560px) { .tabs { gap: 4px; padding: 4px; } .tabs button { padding: 10px 6px; font-size: 15px; gap: 5px; } .tabs button svg { width: 18px; height: 18px; } }
 
   /* Kort */
   .kort-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
@@ -80,8 +84,19 @@
   .layer-panel { position: absolute; top: 52px; left: 10px; z-index: 4; background: #fff; border: 1px solid var(--border); border-radius: 10px;
     box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 10px 14px; font-size: 14px; min-width: 230px; }
   .layer-panel h3 { margin: 4px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-  #layerList label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
-  #layerList input { width: 17px; height: 17px; }
+  #layerList label, .field-list label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
+  #layerList input, .field-list input { width: 17px; height: 17px; margin: 0; }
+  .field-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; margin-bottom: 6px; }
+  .layer-panel { max-height: calc(100% - 64px); overflow-y: auto; }
+  .map-br { position: absolute; right: 10px; bottom: 30px; z-index: 3; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(320px, calc(100% - 20px)); }
+  .field-legend, .kp-badge { background: rgba(255,255,255,.95); border-radius: 8px; padding: 6px 10px; box-shadow: 0 1px 4px rgba(0,0,0,.15); font-size: 12px; }
+  .field-legend[hidden], .kp-badge[hidden] { display: none; }
+  .field-legend { width: 220px; }
+  .fl-title { font-weight: 700; } .fl-title small { font-weight: 400; color: var(--muted); }
+  .fl-bar { height: 10px; border-radius: 5px; margin: 4px 0 2px; border: 1px solid rgba(0,0,0,.08); }
+  .fl-lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+  .fl-note { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .kp-badge small { color: var(--muted); }
   .faerd-legend { position: absolute; left: 10px; bottom: 28px; z-index: 3; background: rgba(255,255,255,.94); border-radius: 8px; padding: 5px 9px;
     font-size: 11.5px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
   .faerd-legend summary { cursor: pointer; font-weight: 600; }
@@ -114,9 +129,12 @@
 <body>
 <main>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-view="sparit" aria-selected="true">Spárit</button>
-    <button role="tab" data-view="stadaspa" aria-selected="false">Staðaspár</button>
-    <button role="tab" data-view="kort" aria-selected="false">Kort</button>
+    <button role="tab" data-view="stadaspa" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.1-7-11.5A7 7 0 0 1 19 9.5C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Staðaspár</button>
+    <button role="tab" data-view="sparit" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M6 15l4-5 4 3 6-7"/></svg>Spárit</button>
+    <button role="tab" data-view="kort" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>Kort</button>
   </nav>
 
   <section id="view-sparit">
@@ -190,10 +208,16 @@
         <button id="saveView" title="Vista staðsetningu og aðdrátt kortsins">Vista<span class="long"> sjónarhorn</span></button>
       </div>
       <div id="layerPanel" class="layer-panel" hidden>
+        <h3>Veðurflötur</h3>
+        <div id="fieldList" class="field-list"></div>
         <h3>Sýna á korti</h3>
         <div id="layerList"></div>
       </div>
       <details id="faerdLegend" class="faerd-legend" hidden><summary>Færð</summary><div class="lg"></div></details>
+      <div class="map-br">
+        <div id="kpBadge" class="kp-badge" hidden></div>
+        <div id="fieldLegend" class="field-legend" hidden></div>
+      </div>
     </div>
     <p class="note">Dragðu kortið og þystu inn og út; fleiri stöðvar birtast eftir því sem farið er nær. Hiti í °C (rauður, blár undir frostmarki),
       vindhraði í m/s og ör sem sýnir í hvaða átt vindurinn blæs (rauð ör: 20 m/s eða meira). Smelltu á stöð til að opna spárit fyrir hana.
