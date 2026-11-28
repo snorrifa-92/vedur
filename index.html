@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="is">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spárit</title>
+<style>
+  :root {
+    --bg: #eef1f4; --panel: #fff; --border: #d8dde3; --text: #20262e; --muted: #59616b;
+    --temp: #c92e37; --wind: #16844a; --gust: #893f9e; --rain: #2f7fc1; --snow: #3fb6cf;
+    --cloud: #dedfe2; --night: #4b5563; --day: #f5dc8c; --seam: #b07d12;
+  }
+  * { box-sizing: border-box; }
+  body { font: 15px system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 12px; }
+  main { max-width: 1100px; margin: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  h1 { margin: 0; font-size: 24px; }
+  p { margin: 4px 0; color: var(--muted); }
+  #range { font-size: 13px; }
+  #status, #models { font-size: 12px; }
+  button, select { font: inherit; padding: 7px 10px; border: 1px solid #cbd2da; border-radius: 7px; background: #fff; color: inherit; }
+  button { cursor: pointer; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 14px 0 6px; font-size: 13px; }
+  .controls label { white-space: nowrap; }
+  #chart { width: 100%; }
+  svg#graph { width: 100%; height: auto; display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  #detail { min-height: 22px; font-size: 13px; margin: 4px 0 8px; }
+  .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; font-size: 12px; margin: 8px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .note { font-size: 12px; }
+
+  /* Flipar */
+  body.wide main { max-width: 1900px; }
+  .tabs { display: flex; gap: 4px; margin: -4px 0 12px; border-bottom: 1px solid var(--border); }
+  .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 8px 14px; font-weight: 600; color: var(--muted); }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--rain); }
+
+  /* Kort */
+  .kort-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+  .kort-head h2 { margin: 0; font-size: 20px; }
+  .kort-bar { position: sticky; top: 0; z-index: 5; background: var(--panel); padding: 8px 0 6px; margin-bottom: 6px; }
+  .kort-row { display: flex; align-items: center; gap: 8px; }
+  .kort-row button { padding: 6px 12px; min-width: 42px; }
+  #kortTime { font-weight: 700; font-size: 16px; min-width: 150px; text-align: center; }
+  #kortModel { font-size: 12px; color: var(--muted); }
+  .slider { position: relative; flex: 1; }
+  .slider input { width: 100%; margin: 0; accent-color: var(--rain); }
+  .ticks { position: relative; height: 30px; margin: 0 8px; font-size: 11px; color: var(--muted); }
+  .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .ticks .day { top: 13px; font-weight: 600; color: var(--text); transform: none; padding-left: 3px; border-left: 1px solid #9ba2aa; height: 17px; }
+  .ticks .hr { top: 0; }
+  .kort-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
+  .kort-grid.dragging { cursor: grabbing; }
+  .kort-card { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
+  .kort-card figcaption { font-size: 13px; font-weight: 600; padding: 5px 8px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+  .kort-card figcaption small { font-weight: 400; color: var(--muted); }
+  .kort-card .img { position: relative; aspect-ratio: 750 / 552; }
+  .kort-card img { width: 100%; height: 100%; display: block; -webkit-user-drag: none; }
+  .kort-card .img.missing::after { content: 'Kort vantar fyrir þennan tíma'; position: absolute; inset: 0; display: grid; place-items: center; background: #f3f4f6; color: var(--muted); font-size: 13px; }
+  .kort-card.focus { grid-column: 1 / -1; order: -1; }
+  .kort-card.focus .img { max-height: 78vh; margin: auto; }
+  .kort-card.focus img { object-fit: contain; }
+  /* Staðaspár */
+  .stad-time { font-weight: 700; font-size: 16px; min-width: 230px; text-align: center; }
+  .stad-map { display: block; width: 100%; max-width: calc((100vh - 230px) * 540 / 390); min-width: min(100%, 320px); margin: 0 auto;
+    aspect-ratio: 540 / 404; border: 1px solid var(--border); border-radius: 8px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
+  .stad-map text { font-family: system-ui, sans-serif; font-weight: 700; paint-order: stroke; stroke: rgba(255,255,255,.85); stroke-width: 3px; }
+  .stad-map .stad-f { fill: #20262e; }
+  @media (max-width: 560px) { .stad-time { min-width: 0; flex: 1; font-size: 13px; white-space: nowrap; } #stadLead { display: none; } }
+
+  @media (max-width: 900px) { .kort-grid { grid-template-columns: 1fr; } #kortTime { min-width: 0; font-size: 14px; } }
+  @media (max-width: 560px) {
+    .kort-row { gap: 5px; } .kort-row button { padding: 6px 8px; min-width: 0; }
+    #kortTime { flex: 1; white-space: nowrap; font-size: 13px; } #kortModel { display: none; }
+  }
+
+  @media (max-width: 560px) {
+    body { padding: 4px; } main { padding: 10px 8px; border-radius: 10px; }
+    h1 { font-size: 20px; } .controls { gap: 8px 12px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="sparit" aria-selected="true">Spárit</button>
+    <button role="tab" data-view="stadaspa" aria-selected="false">Staðaspár</button>
+    <button role="tab" data-view="kort" aria-selected="false">Kort</button>
+  </nav>
+
+  <section id="view-sparit">
+  <header>
+    <div>
+      <h1 id="place">Reykjavík</h1>
+      <p id="range"></p>
+      <p id="status" role="status">Sæki veðurspá…</p>
+    </div>
+    <button id="refresh">Uppfæra</button>
+  </header>
+
+  <div class="controls">
+    <label>Spálengd
+      <select id="days"><option>3</option><option selected>7</option><option>10</option><option>14</option></select> dagar</label>
+    <label>Úrkoma
+      <select id="period"><option selected>1</option><option>3</option><option>6</option><option>12</option></select> klst.</label>
+    <label><input type="checkbox" id="wind" checked> Vindur</label>
+    <label><input type="checkbox" id="gust" checked> Hviður</label>
+    <label><input type="checkbox" id="cloud" checked> Skýjahula</label>
+    <label><input type="checkbox" id="band" checked> Óvissa hita</label>
+    <label><input type="checkbox" id="yesterday" checked> Gærdagurinn</label>
+  </div>
+
+  <div id="chart"><svg id="graph" role="img" aria-label="Spárit"></svg></div>
+  <div id="detail" aria-live="polite">Snertu eða færðu bendilinn yfir grafið til að sjá gildi.</div>
+
+  <div class="legend">
+    <span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--temp)" stroke-width="3"/></svg>Hiti</span>
+    <span><svg width="20" height="10"><rect width="20" height="10" fill="var(--temp)" opacity=".15"/></svg>Óvissa hita</span>
+    <span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--wind)" stroke-width="3"/></svg>Vindur</span>
+    <span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--gust)" stroke-width="2.4" stroke-dasharray="5 3"/></svg>Hviður</span>
+    <span><svg width="14" height="12"><rect width="14" height="12" fill="var(--rain)" fill-opacity=".5" stroke="var(--rain)"/></svg>Rigning</span>
+    <span><svg width="14" height="12"><rect width="14" height="12" fill="var(--snow)" fill-opacity=".55" stroke="var(--snow)"/></svg>Snjór / slydda</span>
+    <span><svg width="14" height="12"><rect width="14" height="12" fill="var(--cloud)"/></svg>Skýjahula</span>
+    <span><svg width="22" height="8"><rect width="11" height="8" fill="var(--day)"/><rect x="11" width="11" height="8" fill="var(--night)"/></svg>Dagur / nótt</span>
+    <span><svg width="14" height="14"><line x1="7" y1="0" x2="7" y2="14" stroke="var(--seam)" stroke-width="1.5" stroke-dasharray="3 2"/></svg>Skipt um spálíkan</span>
+  </div>
+
+  <p id="models" class="note"></p>
+  <p class="note">Örvar sýna í hvaða átt vindurinn blæs; talan undir er meðalvindur í m/s. Bláar tölur neðst eru heildarúrkoma dagsins (❄ = mest snjór).
+    Óvissubil hita er 10.–90. hundraðshlutamark úr 51 safnspá ECMWF. Tímar sem eru liðnir eru spáreikningar líkansins, ekki mælingar.</p>
+  <p class="note">Heimild: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0), líkön frá DMI og ECMWF.</p>
+  </section>
+
+  <section id="view-stadaspa" hidden>
+    <div class="kort-head">
+      <h2>Staðaspár – yfirlitsstöðvar</h2>
+      <span id="stadStatus" class="note" role="status">Sæki staðaspár…</span>
+    </div>
+    <div class="kort-bar stad-bar">
+      <div class="kort-row">
+        <button id="stadPrev" aria-label="Fyrri tími">◀</button>
+        <span id="stadTime" class="stad-time">–</span>
+        <button id="stadNext" aria-label="Næsti tími">▶</button>
+        <button id="stadNow">Núna</button>
+        <span id="stadLead" class="note"></span>
+      </div>
+      <div class="slider">
+        <input type="range" id="stadSlider" min="0" max="1" step="1" value="0" aria-label="Tímalína">
+        <div class="ticks" id="stadTicks"></div>
+      </div>
+    </div>
+    <svg id="stadMap" class="stad-map" role="img" aria-label="Staðaspárkort"></svg>
+    <p class="note">Hiti í °C (rauður, blár undir frostmarki), vindhraði í m/s og ör sem sýnir í hvaða átt vindurinn blæs (rauð ör: 20 m/s eða meira).
+      Strjúktu til hliðar yfir kortið eða notaðu örvatakka til að breyta tíma. Færðu bendilinn yfir stöð til að sjá nafn og nánari gildi.</p>
+    <p class="note">Heimild: sjálfvirkar staðaspár <a href="https://eldri.vedur.is/vedur/spar/stadaspar">Veðurstofu Íslands</a>. Spárnar eru á klukkustundar fresti fyrstu 3 sólarhringana, síðan á 3–6 klst. fresti.</p>
+  </section>
+
+  <section id="view-kort" hidden>
+    <div class="kort-head">
+      <h2>Spákort – Ísland</h2>
+      <span id="kortStatus" class="note" role="status">Sæki kort…</span>
+    </div>
+    <div class="kort-bar">
+      <div class="kort-row">
+        <button id="kortPrev" aria-label="Fyrri tími">◀</button>
+        <span id="kortTime">–</span>
+        <button id="kortNext" aria-label="Næsti tími">▶</button>
+        <button id="kortPlay">Spila</button>
+        <button id="kortNow">Núna</button>
+        <span id="kortModel"></span>
+      </div>
+      <div class="slider">
+        <input type="range" id="kortSlider" min="0" max="1" step="1" value="0" aria-label="Tímalína">
+        <div class="ticks" id="kortTicks"></div>
+      </div>
+    </div>
+    <div class="kort-grid" id="kortGrid"></div>
+    <p class="note">Strjúktu til hliðar yfir kortin (eða dragðu með mús) til að fara fram og aftur í tíma. Örvatakkar virka líka. Smelltu á kort til að stækka það.</p>
+    <p class="note">Kort: <a href="https://eldri.vedur.is/vedur/spar/thattaspar">Veðurstofa Íslands</a>. HARMONIE (IGB, 2,5 km) á klukkustundar fresti fyrstu 3 sólarhringana, síðan ECMWF á 3–6 klst. fresti.
+      Kortin eru sótt af eldri vef Veðurstofunnar og hætta að virka ef honum verður lokað.</p>
+  </section>
+</main>
+<script src="stadaspa.js"></script>
+<script src="kort.js"></script>
+
+<script>
+'use strict';
+
+// ---------- Stillingar ----------
+const PLACE = { name: 'Reykjavík', lat: 64.1466, lon: -21.9426 };
+const MODELS = [
+  { id: 'dmi_harmonie_arome_europe', name: 'HARMONIE', desc: 'HARMONIE-AROME (DMI, 2 km)' },
+  { id: 'ecmwf_ifs', name: 'ECMWF', desc: 'ECMWF IFS (9 km)' },
+];
+const VARS = ['temperature_2m', 'precipitation', 'rain', 'showers', 'snowfall', 'cloud_cover',
+  'wind_speed_10m', 'wind_gusts_10m', 'wind_direction_10m'];
+const CORE = ['temperature_2m', 'precipitation', 'cloud_cover', 'wind_speed_10m', 'wind_gusts_10m', 'wind_direction_10m'];
+const CONTROLS = ['days', 'period', 'wind', 'gust', 'cloud', 'band', 'yesterday'];
+const CACHE_KEY = 'sparit.cache.v2', SETTINGS_KEY = 'sparit.settings.v1';
+const HOUR = 36e5, DAY = 864e5, NS = 'http://www.w3.org/2000/svg';
+const C = { temp: '#c92e37', wind: '#16844a', gust: '#893f9e', rain: '#2f7fc1', snow: '#3fb6cf',
+  cloud: '#dedfe2', night: '#4b5563', day: '#f5dc8c', seam: '#b07d12', grid: '#b8bdc4', text: '#333', muted: '#666' };
+
+const WEEKDAYS = ['Sun', 'Mán', 'Þri', 'Mið', 'Fim', 'Fös', 'Lau'];
+const MONTHS = ['janúar', 'febrúar', 'mars', 'apríl', 'maí', 'júní', 'júlí', 'ágúst', 'september', 'október', 'nóvember', 'desember'];
+const MONTHS_SHORT = ['jan.', 'feb.', 'mar.', 'apr.', 'maí', 'jún.', 'júl.', 'ágú.', 'sep.', 'okt.', 'nóv.', 'des.'];
+const COMPASS = ['N', 'NNA', 'NA', 'ANA', 'A', 'ASA', 'SA', 'SSA', 'S', 'SSV', 'SV', 'VSV', 'V', 'VNV', 'NV', 'NNV'];
+
+const $ = id => document.getElementById(id);
+const finite = v => typeof v === 'number' && Number.isFinite(v);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pad = n => String(n).padStart(2, '0');
+function fmt(v, d = 1) {
+  if (!finite(v)) return '—';
+  const r = Math.round(v * 10 ** d) / 10 ** d;
+  return (Object.is(r, -0) ? 0 : r).toString().replace('.', ',');
+}
+// Tímar eru geymdir sem "staðartími sem UTC" (ms), svo getUTC* skilar staðartíma staðarins.
+const D = ms => new Date(ms);
+const hhmm = ms => `${pad(D(ms).getUTCHours())}:${pad(D(ms).getUTCMinutes())}`;
+const dayShort = ms => `${WEEKDAYS[D(ms).getUTCDay()].toLowerCase()}. ${D(ms).getUTCDate()}. ${MONTHS_SHORT[D(ms).getUTCMonth()]}`;
+const compass = deg => COMPASS[Math.round(deg / 22.5) % 16];
+
+let state = null, requestId = 0;
+
+// ---------- Gögn ----------
+function forecastUrl() {
+  return 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({
+    latitude: PLACE.lat, longitude: PLACE.lon,
+    hourly: [...VARS, 'is_day'].join(','),
+    models: MODELS.map(m => m.id).join(','),
+    wind_speed_unit: 'ms', timezone: 'auto', forecast_days: 16, past_days: 1,
+  });
+}
+function ensembleUrl() {
+  return 'https://ensemble-api.open-meteo.com/v1/ensemble?' + new URLSearchParams({
+    latitude: PLACE.lat, longitude: PLACE.lon, hourly: 'temperature_2m',
+    models: 'ecmwf_ifs025', timezone: 'auto', forecast_days: 15,
+  });
+}
+async function getJSON(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+
+// Sameinar líkönin: HARMONIE þar sem öll grunngildi eru til, annars ECMWF. Ekkert er áætlað.
+function mergeModels(d) {
+  const h = d.hourly;
+  return h.time.map((time, i) => {
+    const r = { time, ms: Date.parse(time + 'Z'), model: null };
+    const mi = MODELS.findIndex(m => CORE.every(k => finite(h[`${k}_${m.id}`]?.[i])));
+    if (mi >= 0) {
+      r.model = mi;
+      for (const k of VARS) { const v = h[`${k}_${MODELS[mi].id}`]?.[i]; r[k] = finite(v) ? v : null; }
+      const liquid = (r.rain || 0) + (r.showers || 0);
+      r.liquid = Math.min(r.precipitation, liquid);
+      r.snowWE = Math.max(0, r.precipitation - liquid);   // vatnsgildi snjókomu í mm
+    } else {
+      for (const k of VARS) r[k] = null;
+    }
+    const day = MODELS.map(m => h[`is_day_${m.id}`]?.[i]).find(finite);
+    r.is_day = finite(day) ? day : null;
+    return r;
+  });
+}
+
+function quantile(sorted, q) {
+  const p = (sorted.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (p - lo);
+}
+function ensembleBand(e) {
+  const h = e.hourly, keys = Object.keys(h).filter(k => k.startsWith('temperature_2m'));
+  const band = {};
+  h.time.forEach((t, i) => {
+    const v = keys.map(k => h[k][i]).filter(finite).sort((a, b) => a - b);
+    if (v.length >= 20) band[t] = [quantile(v, 0.1), quantile(v, 0.9)];
+  });
+  return band;
+}
+
+function readCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY));
+    return c && Array.isArray(c.rows) && c.rows.length && c.place === PLACE.name ? c : null;
+  } catch { return null; }
+}
+
+async function load() {
+  const id = ++requestId;
+  $('status').textContent = 'Sæki veðurspá…';
+  try {
+    const [f, e] = await Promise.all([getJSON(forecastUrl()), getJSON(ensembleUrl()).catch(() => null)]);
+    if (id !== requestId) return;
+    const rows = mergeModels(f);
+    if (!rows.some(r => r.model !== null)) throw new Error('Engin spágögn í svari');
+    state = { place: PLACE.name, rows, band: e ? ensembleBand(e) : null,
+      offset: f.utc_offset_seconds || 0, fetched: Date.now(), offline: false };
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(state)); } catch {}
+  } catch (err) {
+    if (id !== requestId) return;
+    const c = readCache();
+    if (c) state = { ...c, offline: true };
+    else if (state) state.offline = true;
+    else { $('status').textContent = 'Ekki tókst að sækja spá. Athugaðu nettengingu og reyndu aftur.'; return; }
+  }
+  draw();
+}
+
+// ---------- Stillingar notanda ----------
+function readControls() {
+  return { days: +$('days').value, period: +$('period').value, wind: $('wind').checked, gust: $('gust').checked,
+    cloud: $('cloud').checked, band: $('band').checked, yesterday: $('yesterday').checked };
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(readControls())); } catch {}
+}
+function restoreSettings() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch {}
+  if (!s) return;
+  for (const k of CONTROLS) {
+    if (!(k in s)) continue;
+    const n = $(k);
+    if (n.type === 'checkbox') n.checked = !!s[k]; else if ([...n.options].some(o => o.value == s[k])) n.value = s[k];
+  }
+}
+
+// ---------- Kvarðar ----------
+// Hitakvarði lagar sig að gögnunum (skref 1, 2, 5 eða 10 °C). Vindur og úrkoma nota sömu gridlínur.
+function tempScale(lo, hi, maxN) {
+  if (!finite(lo) || !finite(hi)) { lo = 0; hi = 10; }
+  if (lo > 0 && lo < 4) lo = 0;
+  if (hi < 0 && hi > -4) hi = 0;
+  lo -= 0.4; hi += 0.4;
+  for (const step of [1, 2, 5, 10, 20]) {
+    let min = Math.floor(lo / step) * step, max = Math.ceil(hi / step) * step;
+    let n = Math.round((max - min) / step);
+    if (n > maxN) continue;
+    while (n < 3) { if (n % 2) min -= step; else max += step; n++; }
+    return { min, max, step, n };
+  }
+  return { min: Math.floor(lo / 50) * 50, max: Math.ceil(hi / 50) * 50, step: 50, n: Math.round((Math.ceil(hi / 50) - Math.floor(lo / 50))) };
+}
+function matchedScale(top, n, steps, minTop) {
+  const need = Math.max(top * 1.04, minTop);
+  const step = steps.find(s => s * n >= need) ?? steps[steps.length - 1];
+  return { min: 0, max: step * n, step };
+}
+
+// ---------- Teikning ----------
+function el(parent, tag, attrs = {}, text) {
+  const n = document.createElementNS(NS, tag);
+  for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+  if (text != null) n.textContent = text;
+  parent.appendChild(n);
+  return n;
+}
+
+function draw() {
+  if (!state) return;
+  const svg = $('graph');
+  svg.replaceChildren();
+  const s = readControls();
+
+  const nowL = Date.now() + state.offset * 1000;
+  const today0 = Math.floor(nowL / DAY) * DAY;
+  const startMs = s.yesterday ? today0 - DAY : Math.floor(nowL / HOUR) * HOUR;
+  const endMs = today0 + s.days * DAY;
+  const rows = state.rows.filter(r => r.ms >= startMs && r.ms < endMs);
+  const hasData = rows.filter(r => r.model !== null);
+
+  updateHeader(startMs, endMs);
+  if (!hasData.length) {
+    svg.setAttribute('viewBox', '0 0 400 60');
+    el(svg, 'text', { x: 200, y: 34, 'text-anchor': 'middle', fill: C.muted, 'font-size': 13 }, 'Engin spágögn fyrir valið tímabil.');
+    return;
+  }
+
+  // Mál miðast við raunverulega pixla svo letur sé alltaf læsilegt, líka í síma.
+  const Wt = Math.max(320, Math.round($('chart').clientWidth || 800));
+  const small = Wt < 600;
+  const fs = small ? 10.5 : 12;
+  const L = small ? 30 : 40, R = Wt - (small ? 54 : 74);
+  const T = 30, plotH = Math.round(clamp(Wt * 0.38, 190, 330)), B = T + plotH, W = R - L;
+  const yWeek = B + 24, yDate = yWeek + 14, yMax = yDate + 16, yArrow = yMax + 20, yWindNum = yArrow + 19, yTotal = yWindNum + 20;
+  const Ht = yTotal + 10;
+  svg.setAttribute('viewBox', `0 0 ${Wt} ${Ht}`);
+  svg.setAttribute('aria-label', `Spárit fyrir ${state.place}`);
+
+  const span = endMs - startMs;
+  const x = ms => L + (ms - startMs) * W / span;
+  const dayW = W * DAY / span, pxPerHour = dayW / 24;
+  const text = (x, y, t, o = {}) => el(svg, 'text', { x, y, fill: o.fill || C.text, 'text-anchor': o.anchor || 'middle',
+    'font-size': o.size || fs, 'font-weight': o.weight }, t);
+
+  // Úrkoma í tímabilum (úrkoma hverrar klst. er fyrir klukkustundina sem endar á tímanum).
+  const P = s.period * HOUR, bins = new Map();
+  for (const r of rows) {
+    const k = Math.floor((r.ms - HOUR) / P);
+    let b = bins.get(k);
+    if (!b) bins.set(k, b = { k, liq: 0, snow: 0, ok: true });
+    if (finite(r.precipitation)) { b.liq += r.liquid; b.snow += r.snowWE; } else b.ok = false;
+  }
+
+  // Óvissubil (aðeins þar sem ECMWF er notað, svo það passi við línuna).
+  const band = s.band && state.band ? rows.map(r => r.model === 1 ? state.band[r.time] : null) : rows.map(() => null);
+
+  // Kvarðar
+  let lo = Infinity, hi = -Infinity;
+  for (const r of hasData) { lo = Math.min(lo, r.temperature_2m); hi = Math.max(hi, r.temperature_2m); }
+  band.forEach(b => { if (b) { lo = Math.min(lo, b[0]); hi = Math.max(hi, b[1]); } });
+  const ts = tempScale(lo, hi, plotH < 250 ? 7 : 10);
+  const n = ts.n;
+  const windTop = Math.max(0, ...hasData.map(r => r.wind_speed_10m), ...(s.gust ? hasData.map(r => r.wind_gusts_10m) : []));
+  const ws = matchedScale(windTop, n, [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30], 10);
+  const precipTop = Math.max(0, ...[...bins.values()].map(b => b.ok ? b.liq + b.snow : 0));
+  // Úrkomukvarðinn fylgir hæstu súlunni þétt svo súlurnar nýti hæð grafsins.
+  const ps = matchedScale(precipTop, n, [0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50],
+    { 1: 1, 3: 2, 6: 4, 12: 6 }[s.period] || 4);
+  const yv = (v, sc) => B - (v - sc.min) * plotH / (sc.max - sc.min);
+
+  // Bakgrunnur og skýjahula (hangir niður úr toppnum)
+  el(svg, 'rect', { x: L, y: T, width: W, height: plotH, fill: '#fff' });
+  if (s.cloud) {
+    for (const r of rows) {
+      if (!finite(r.cloud_cover)) continue;
+      const a = Math.max(startMs, r.ms - HOUR / 2), b = Math.min(endMs, r.ms + HOUR / 2);
+      el(svg, 'rect', { x: x(a), y: T, width: x(b) - x(a) + 0.3, height: plotH * clamp(r.cloud_cover, 0, 100) / 100, fill: C.cloud });
+    }
+  }
+
+  // Láréttar gridlínur og kvarðar
+  for (let i = 0; i <= n; i++) {
+    const v = ts.min + i * ts.step, yy = B - i * plotH / n, zero = Math.abs(v) < 1e-9;
+    if (i > 0 && i < n || zero) el(svg, 'line', { x1: L, x2: R, y1: yy, y2: yy, stroke: zero ? '#6b7178' : C.grid,
+      'stroke-width': zero ? 1.4 : 1, 'stroke-dasharray': zero ? null : '3 4' });
+    text(L - 6, yy + 4, fmt(v, 0), { fill: C.temp, anchor: 'end' });
+    text(R + 6, yy + 4, fmt(ws.min + i * ws.step), { fill: C.wind, anchor: 'start' });
+    text(Wt - 2, yy + 4, fmt(ps.min + i * ps.step), { fill: C.rain, anchor: 'end' });
+  }
+  text(L - 6, T - 12, '°C', { fill: C.temp, anchor: 'end' });
+  text(R + 6, T - 12, 'm/s', { fill: C.wind, anchor: 'start' });
+  text(Wt - 2, T - 12, 'mm', { fill: C.rain, anchor: 'end' });
+
+  // Lóðréttar línur: miðnætti (sterkari, nær niður í merkingar), hádegi og kl. 6/18 (daufari)
+  for (let t = Math.ceil(startMs / (6 * HOUR)) * 6 * HOUR; t < endMs; t += 6 * HOUR) {
+    if (t <= startMs) continue;
+    const h = D(t).getUTCHours(), xx = x(t);
+    if (h === 0) el(svg, 'line', { x1: xx, x2: xx, y1: T, y2: yMax + 5, stroke: '#828890', 'stroke-dasharray': '3 3' });
+    else if (h === 12 && dayW >= 50) el(svg, 'line', { x1: xx, x2: xx, y1: T, y2: B, stroke: C.grid, 'stroke-dasharray': '2 5' });
+    else if (h !== 12 && dayW >= 150) el(svg, 'line', { x1: xx, x2: xx, y1: T, y2: B, stroke: '#d4d8dd', 'stroke-dasharray': '1 5' });
+  }
+
+  // Úrkomusúlur, hálfgegnsæjar: rigning neðst, snjór ofan á
+  for (const b of bins.values()) {
+    const tot = b.liq + b.snow;
+    if (!b.ok || tot <= 0) continue;
+    const a = Math.max(startMs, b.k * P), e = Math.min(endMs, (b.k + 1) * P);
+    // Mjóar súlur (t.d. 1 klst.) fá minna bil á milli svo þær verði breiðari.
+    const full = x(e) - x(a), gap = Math.min(1.2, full * 0.1);
+    const x0 = x(a) + gap / 2, w = Math.max(0.6, full - gap);
+    const yl = yv(b.liq, ps), yt = yv(tot, ps);
+    if (b.liq > 0) el(svg, 'rect', { x: x0, y: yl, width: w, height: B - yl, fill: C.rain, 'fill-opacity': 0.5, stroke: C.rain, 'stroke-width': 1 });
+    if (b.snow > 0) el(svg, 'rect', { x: x0, y: yt, width: w, height: yl - yt, fill: C.snow, 'fill-opacity': 0.55, stroke: C.snow, 'stroke-width': 1 });
+  }
+
+  // Óvissubil hita
+  let seg = [];
+  const flushBand = () => {
+    if (seg.length > 1) {
+      const top = seg.map(([t, b]) => `${x(t)},${yv(b[1], ts)}`), bot = seg.map(([t, b]) => `${x(t)},${yv(b[0], ts)}`).reverse();
+      el(svg, 'path', { d: 'M' + top.join('L') + 'L' + bot.join('L') + 'Z', fill: C.temp, 'fill-opacity': 0.13 });
+    }
+    seg = [];
+  };
+  rows.forEach((r, i) => band[i] ? seg.push([r.ms, band[i]]) : flushBand());
+  flushBand();
+
+  // Línur
+  function line(key, sc, color, dash, width = 2.4) {
+    let d = '', pen = false;
+    for (const r of rows) {
+      if (!finite(r[key])) { pen = false; continue; }
+      d += (pen ? 'L' : 'M') + x(r.ms).toFixed(1) + ' ' + yv(r[key], sc).toFixed(1);
+      pen = true;
+    }
+    if (d) el(svg, 'path', { d, fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linejoin': 'round', 'stroke-dasharray': dash });
+  }
+  if (s.gust) line('wind_gusts_10m', ws, C.gust, '5 4', 2);
+  if (s.wind) line('wind_speed_10m', ws, C.wind);
+  line('temperature_2m', ts, C.temp, null, 2.6);
+
+  // Liðinn tími dofnar
+  if (nowL > startMs) {
+    const xn = x(Math.min(nowL, endMs));
+    el(svg, 'rect', { x: L, y: T, width: xn - L, height: plotH, fill: '#fff', 'fill-opacity': 0.45 });
+  }
+
+  // Engin gögn í lok tímabils (t.d. lengra en líkanið nær)
+  const lastMs = hasData[hasData.length - 1].ms;
+  if (lastMs + HOUR < endMs) {
+    const xa = x(lastMs + HOUR / 2);
+    el(svg, 'rect', { x: xa, y: T, width: R - xa, height: plotH, fill: '#f3f4f6' });
+    if (R - xa > 60) text((xa + R) / 2, T + plotH / 2, 'Engin spágögn', { fill: C.muted });
+  }
+
+  // Skipt um spálíkan
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i - 1].model === 0 && rows[i].model === 1) {
+      const xs = x(rows[i].ms - HOUR / 2);
+      el(svg, 'line', { x1: xs, x2: xs, y1: T, y2: B, stroke: C.seam, 'stroke-width': 1.5, 'stroke-dasharray': '4 3' });
+      if (xs - L > 70) text(xs - 4, T + 12, '◂ HARMONIE', { fill: C.seam, anchor: 'end', size: fs - 1.5 });
+      if (R - xs > 60) text(xs + 4, T + 12, 'ECMWF ▸', { fill: C.seam, anchor: 'start', size: fs - 1.5 });
+    }
+  }
+
+  // Núna
+  if (nowL >= startMs && nowL <= endMs) {
+    const xn = x(nowL);
+    el(svg, 'line', { x1: xn, x2: xn, y1: T - 4, y2: B, stroke: '#20262e', 'stroke-width': 1.6 });
+    text(xn, T - 7, 'Núna', { size: fs - 1.5, weight: 600 });
+  }
+  el(svg, 'rect', { x: L, y: T, width: W, height: plotH, fill: 'none', stroke: '#9ba2aa' });
+
+  // Dagur / nótt
+  for (const r of rows) {
+    if (r.is_day === null) continue;
+    const a = Math.max(startMs, r.ms - HOUR / 2), b = Math.min(endMs, r.ms + HOUR / 2);
+    el(svg, 'rect', { x: x(a), y: B + 3, width: x(b) - x(a) + 0.3, height: 5, fill: r.is_day ? C.day : C.night });
+  }
+
+  // Dagar: vikudagur, dagsetning, hámark/lágmark og heildarúrkoma
+  for (let d = Math.floor(startMs / DAY) * DAY; d < endMs; d += DAY) {
+    const a = Math.max(d, startMs), b = Math.min(d + DAY, endMs), w = x(b) - x(a), mid = (x(a) + x(b)) / 2;
+    if (w < 20) continue;
+    const isToday = d === today0;
+    text(mid, yWeek, WEEKDAYS[D(d).getUTCDay()], { weight: isToday ? 700 : 600, size: fs + 1 });
+    text(mid, yDate, `${D(d).getUTCDate()}.${D(d).getUTCMonth() + 1}`, { fill: C.muted, size: fs - 1 });
+
+    const dayRows = rows.filter(r => r.ms >= d && r.ms < d + DAY && finite(r.temperature_2m));
+    if (dayRows.length && w >= 26) {
+      const t = dayRows.map(r => r.temperature_2m), mx = Math.round(Math.max(...t)), mn = Math.round(Math.min(...t));
+      const node = el(svg, 'text', { x: mid, y: yMax, 'text-anchor': 'middle', 'font-size': fs - 0.5 });
+      el(node, 'tspan', { fill: C.temp, 'font-weight': 700 }, `${mx}°`);
+      if (w >= 46) el(node, 'tspan', { fill: '#5b6b8c' }, ` ${mn}°`);
+    }
+
+    const pr = rows.filter(r => r.ms - HOUR >= d && r.ms - HOUR < d + DAY);
+    if (pr.length && pr.every(r => finite(r.precipitation))) {
+      const tot = pr.reduce((sum, r) => sum + r.precipitation, 0), snow = pr.reduce((sum, r) => sum + r.snowWE, 0);
+      const mostlySnow = tot >= 0.1 && snow > tot / 2;
+      text(mid, yTotal, (mostlySnow && w >= 40 ? '❄' : '') + fmt(tot, w < 34 ? 0 : 1),
+        { fill: mostlySnow ? '#1d8aa3' : C.rain, weight: 600 });
+    } else if (pr.length) text(mid, yTotal, '—', { fill: C.muted });
+  }
+  text(Wt - 2, yTotal, 'mm/dag', { fill: C.rain, anchor: 'end', size: fs - 2 });
+
+  // Vindörvar og meðalvindur
+  // Á 12/24 klst. fresti eru örvarnar á kl. 6/18 eða 12 svo þær lendi inni í deginum.
+  const every = [3, 6, 12, 24].find(h => h * pxPerHour >= 26) || 24, shift = every >= 12 ? every / 2 : 0;
+  for (const r of rows) {
+    if ((D(r.ms).getUTCHours() - shift + 24) % every || !finite(r.wind_direction_10m)) continue;
+    const xx = x(r.ms);
+    if (xx < L + 6 || xx > R - 4) continue;
+    el(svg, 'path', { d: 'M-2 7V-2H-5L0-8L5-2H2V7Z', fill: '#454950',
+      transform: `translate(${xx.toFixed(1)} ${yArrow}) rotate(${(r.wind_direction_10m + 180) % 360})` });
+    text(xx, yWindNum, fmt(r.wind_speed_10m, 0), { fill: C.wind, size: fs - 1.5 });
+  }
+
+  // Gagnvirkni: lóðrétt lína og gildi
+  const cursor = el(svg, 'line', { y1: T, y2: B, stroke: '#555', 'stroke-dasharray': '2 2', visibility: 'hidden' });
+  const dot = el(svg, 'circle', { r: 4, fill: C.temp, stroke: '#fff', 'stroke-width': 1.5, visibility: 'hidden' });
+  const show = e => {
+    const rect = svg.getBoundingClientRect();
+    const px = (e.clientX - rect.left) * Wt / rect.width;
+    const ms = startMs + (px - L) * span / W;
+    const i = clamp(Math.round((ms - rows[0].ms) / HOUR), 0, rows.length - 1), r = rows[i];
+    cursor.setAttribute('x1', x(r.ms)); cursor.setAttribute('x2', x(r.ms)); cursor.setAttribute('visibility', 'visible');
+    if (finite(r.temperature_2m)) {
+      dot.setAttribute('cx', x(r.ms)); dot.setAttribute('cy', yv(r.temperature_2m, ts)); dot.setAttribute('visibility', 'visible');
+    } else dot.setAttribute('visibility', 'hidden');
+    $('detail').textContent = detailText(r, band[i]);
+  };
+  svg.onpointermove = svg.onpointerdown = show;
+  svg.onpointerleave = () => { cursor.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+}
+
+function detailText(r, b) {
+  const head = `${dayShort(r.ms)} kl. ${hhmm(r.ms)}`;
+  if (r.model === null) return `${head} · engin spágögn`;
+  let precip = `${fmt(r.precipitation)} mm`;
+  if (r.precipitation > 0) precip += r.snowWE > r.precipitation * 0.8 ? ' (snjór)' : r.snowWE > 0.05 ? ' (slydda)' : ' (rigning)';
+  return [head,
+    `Hiti ${fmt(r.temperature_2m)} °C` + (b ? ` (${fmt(b[0], 0)} til ${fmt(b[1], 0)})` : ''),
+    `Vindur ${fmt(r.wind_speed_10m)} m/s ${compass(r.wind_direction_10m)}`,
+    `Hviður ${fmt(r.wind_gusts_10m)} m/s`,
+    `Úrkoma ${precip}`,
+    `Ský ${fmt(r.cloud_cover, 0)}%`,
+    MODELS[r.model].name].join(' · ');
+}
+
+function updateHeader(startMs, endMs) {
+  $('place').textContent = state.place;
+  const a = D(startMs), b = D(endMs - HOUR);
+  const sameYear = a.getUTCFullYear() === b.getUTCFullYear();
+  $('range').textContent = `${a.getUTCDate()}. ${MONTHS[a.getUTCMonth()]}${sameYear ? '' : ' ' + a.getUTCFullYear()} – ` +
+    `${b.getUTCDate()}. ${MONTHS[b.getUTCMonth()]} ${b.getUTCFullYear()}`;
+
+  const fetchedL = state.fetched + state.offset * 1000;
+  const age = Date.now() - state.fetched;
+  let st = (state.offline ? 'Vistuð spá, sótt ' : 'Sótt ') + `${dayShort(fetchedL)} kl. ${hhmm(fetchedL)}`;
+  if (state.offline) st += ' · ekki tókst að sækja nýja spá';
+  else if (age > 3 * HOUR) st += ' · gömul gögn, smelltu á Uppfæra';
+  $('status').textContent = st;
+
+  const h = state.rows.filter(r => r.model === 0), e = state.rows.filter(r => r.model === 1);
+  let m = 'Spálíkön: ';
+  if (h.length) m += `${MODELS[0].desc} til ${dayShort(h[h.length - 1].ms)} kl. ${hhmm(h[h.length - 1].ms)}`;
+  if (h.length && e.length) m += ', síðan ';
+  if (e.length) m += `${MODELS[1].desc} til ${dayShort(e[e.length - 1].ms)}`;
+  if (!state.band) m += '. Óvissubil ekki tiltækt.';
+  $('models').textContent = m;
+}
+
+// ---------- Ræsing ----------
+restoreSettings();
+$('refresh').onclick = load;
+for (const id of CONTROLS) $(id).onchange = () => { saveSettings(); draw(); };
+
+let resizeFrame = 0;
+new ResizeObserver(() => { cancelAnimationFrame(resizeFrame); resizeFrame = requestAnimationFrame(draw); }).observe($('chart'));
+
+function tick() {
+  if (document.hidden) return;
+  if (!state || Date.now() - state.fetched > 30 * 60e3) load(); else draw();
+}
+document.addEventListener('visibilitychange', tick);
+setInterval(tick, 5 * 60e3);
+
+const cached = readCache();
+if (cached) { state = { ...cached, offline: false }; draw(); }
+load();
+</script>
+</body>
+</html>
