@@ -42,9 +42,11 @@ const RAMPS = {
     [3, [246, 239, 181, 140]], [8, [245, 199, 106, 150]], [13, [239, 143, 61, 165]], [20, [212, 72, 43, 175]]] },
   urkoma: { unit: 'mm/klst', title: 'Úrkoma', stops: [[0.05, [190, 235, 170, 0]], [0.1, [185, 232, 165, 120]], [0.5, [140, 214, 120, 155]], [1, [63, 181, 74, 175]],
     [2, [30, 143, 110, 185]], [4, [43, 183, 209, 195]], [8, [42, 100, 214, 205]], [15, [138, 60, 201, 215]]] },
-  // Vindur: logn nánast gegnsætt, síðan grænt → gult (stinningskaldi) → appelsínugult → rautt (stormur) → fjólublátt (rok/ofsaveður).
-  vindur: { unit: 'm/s', title: 'Vindur', stops: [[0, [170, 220, 205, 30]], [4, [140, 210, 165, 85]], [8, [190, 222, 100, 135]], [12, [250, 205, 60, 170]],
-    [16, [245, 135, 40, 195]], [20, [225, 45, 45, 212]], [25, [185, 25, 115, 225]], [30, [105, 25, 145, 235]]] },
+  // Vindur: sami litakvarði og á vindkortum Veðurstofunnar – grænt upp í 8 m/s, blágrænt 8–14, fjólublátt 16–22, bleikt/rautt yfir 24.
+  vindur: { unit: 'm/s', title: 'Vindur', stops: [[0, [240, 246, 230, 60]], [2, [218, 234, 160, 150]], [4, [195, 218, 110, 175]], [6, [160, 192, 72, 190]],
+    [8, [175, 236, 242, 200]], [10, [112, 214, 226, 210]], [12, [48, 176, 192, 215]], [14, [22, 132, 142, 220]],
+    [16, [204, 176, 242, 222]], [18, [172, 124, 232, 226]], [20, [140, 72, 212, 230]], [22, [102, 34, 172, 234]],
+    [25, [232, 64, 142, 238]], [30, [204, 22, 42, 242]]] },
   // Skýjahula í fjólubláum lit svo hún sjáist vel á ljósu kortinu; heiðskírt er gegnsætt.
   sky: { unit: '%', title: 'Skýjahula', stops: [[10, [88, 70, 150, 0]], [30, [88, 70, 150, 45]], [55, [92, 74, 152, 105]], [80, [96, 80, 150, 150]], [100, [100, 88, 148, 185]]] },
 };
@@ -631,7 +633,7 @@ async function renderField() {
       return;
     }
     const [scale, offset] = g.scale[field];
-    setImageLayer('flotur', rasterize(g, gridFrame(field, gi), b => (b - offset) / scale, ramp.stops), field === 'sky' ? 1 : 0.85);
+    setImageLayer('flotur', rasterize(g, gridFrame(field, gi), b => (b - offset) / scale, ramp.stops), field === 'sky' || field === 'vindur' ? 1 : 0.85);
     if (field === 'vindur') renderArrows(g, gi); else hideLayer('flotur-orvar');
     const model = g.models?.[gi] || 'HARMONIE';
     showLegend(ramp, `${model === 'HARMONIE' ? 'HARMONIE (DMI, 2 km)' : 'ECMWF (9 km)'} · ${fmtTime(g.timeMs[gi])}`);
@@ -666,7 +668,10 @@ function showLegend(ramp, note) {
   // Kvarðinn sýnir öll litaskil, staðsett í réttu hlutfalli.
   const lo = stops[0][0], hi = stops[stops.length - 1][0];
   const grad2 = stops.map(s => `rgba(${s[1][0]},${s[1][1]},${s[1][2]},${Math.max(0.35, s[1][3] / 255)}) ${((s[0] - lo) / (hi - lo) * 100).toFixed(0)}%`).join(',');
-  const labels = stops.map((s, i) => `<span style="left:${((s[0] - lo) / (hi - lo) * 100).toFixed(1)}%">${fmt(s[0], 1)}${i === stops.length - 1 ? '+' : ''}</span>`).join('');
+  // Ef litaskil eru mörg er aðeins önnur hver tala sýnd svo þær skarist ekki.
+  const every = stops.length > 8 ? 2 : 1;
+  const labels = stops.map((s, i) => (i % every && i !== stops.length - 1) ? ''
+    : `<span style="left:${((s[0] - lo) / (hi - lo) * 100).toFixed(1)}%">${fmt(s[0], 1)}${i === stops.length - 1 ? '+' : ''}</span>`).join('');
   legend.innerHTML = `<div class="fl-title">${ramp.title} <small>(${ramp.unit})</small></div>` +
     `<div class="fl-bar" style="background:linear-gradient(90deg,${grad2 || grad})"></div>` +
     `<div class="fl-lbl">${labels}</div><div class="fl-note">${esc(note)}</div>`;
