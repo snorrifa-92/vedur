@@ -191,6 +191,18 @@ def main():
     except Exception as e:  # noqa: BLE001
         print(f"  Spánet mistókst: {e}")
 
+    # Vörn: ef færð var sótt fyrir minna en 10 mín. er ekki sótt aftur, svo tíðar ræsingar
+    # (t.d. utan frá) auki ekki álag á Vegagerðina.
+    try:
+        with open(os.path.join(out_dir, "faerd.json"), encoding="utf-8") as f:
+            prev = json.load(f).get("sott")
+        age = time.time() - datetime.strptime(prev, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        if age < 600:
+            print(f"Færð og vegaveður sótt fyrir {age / 60:.0f} mín.; ekki sótt aftur.")
+            return
+    except Exception:  # noqa: BLE001
+        pass
+
     segs = road_geometry(out_dir)
     print("Sæki færð…")
     faerd = fetch_json(FAERD_URL)
