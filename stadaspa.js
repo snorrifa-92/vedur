@@ -330,12 +330,22 @@ function buildTicks() {
     ticks.appendChild(s);
   }
 }
+// Tími gagna, með viðvörun ef þau eru eldri en `maxMin` mínútna (t.d. ef sjálfvirka sóknin á GitHub hefur tafist).
+function stamp(iso, maxMin) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms), age = (Date.now() - ms) / 60e3;
+  let s = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  if (age > 20 * 60) s = `${d.getUTCDate()}. ${MONTHS[d.getUTCMonth()]} ${s}`;
+  if (age > maxMin) s += ` <span class="stale">⚠ ${age < 120 ? Math.round(age) + ' mín.' : Math.round(age / 60) + ' klst.'} gamalt</span>`;
+  return s;
+}
 function updateStatus() {
   const parts = [];
   if (atime) parts.push(`Staðaspá Veðurstofunnar gerð ${fmtDay(atime)} kl. ${pad(new Date(atime).getUTCHours())}:00`);
-  if (layers.faerd && vgInfo.faerd) parts.push(`færð sótt ${vgInfo.faerd}`);
-  if (layers.vegavedur && vgInfo.vedur) parts.push(`vegaveður sótt ${vgInfo.vedur}`);
-  $('stadStatus').textContent = parts.join(' · ');
+  if (layers.faerd && vgInfo.faerd) parts.push(`færð sótt ${stamp(vgInfo.faerd, 45)}`);
+  if (layers.vegavedur && vgInfo.vedur) parts.push(`vegaveður sótt ${stamp(vgInfo.vedur, 45)}`);
+  $('stadStatus').innerHTML = parts.join(' · ');   // aðeins okkar eigin texti (tímar og föst orð)
 }
 
 // ---------- Kortið ----------
@@ -421,7 +431,6 @@ function applyLayers() {
   renderAurora();
 }
 
-const hhmmLocal = iso => { const d = new Date(iso); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 async function getData(name) {
   const r = await fetch(`data/${name}?t=${Math.floor(Date.now() / 3e5)}`);
   if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -435,7 +444,7 @@ async function ensureFaerd() {
   faerdLoading = (async () => {
     try {
       const data = await getData('faerd.json');
-      vgInfo.faerd = data.sott ? hhmmLocal(data.sott) : null;
+      vgInfo.faerd = data.sott || null;
       faerdAt = Date.now();
       const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
       map.addSource('faerd', { type: 'geojson', data, attribution: 'Færð: <a href="https://umferdin.is">Vegagerðin</a>' });
@@ -482,10 +491,10 @@ async function refreshAll() {
     else if (times.length && times[idx] < now - HOUR) show(nowIndex());   // valinn tími liðinn: fara á „núna“
     if (!mapReady) return;
     if (map.getSource('faerd') && now - faerdAt > 15 * 60e3) {
-      try { const d = await getData('faerd.json'); map.getSource('faerd').setData(d); vgInfo.faerd = d.sott ? hhmmLocal(d.sott) : null; faerdAt = now; } catch {}
+      try { const d = await getData('faerd.json'); map.getSource('faerd').setData(d); vgInfo.faerd = d.sott || null; faerdAt = now; } catch {}
     }
     if (map.getSource('vegavedur') && now - vvAt > 15 * 60e3) {
-      try { const d = await getData('vegavedur.json'); map.getSource('vegavedur').setData(vvCollection(d)); vgInfo.vedur = d.sott ? hhmmLocal(d.sott) : null; vvAt = now; } catch {}
+      try { const d = await getData('vegavedur.json'); map.getSource('vegavedur').setData(vvCollection(d)); vgInfo.vedur = d.sott || null; vvAt = now; } catch {}
     }
     if (grid && now - gridAt > 30 * 60e3) { grid = null; frameCache.clear(); renderField(); }
     if (aurora && now - auroraAt > 60 * 60e3) { aurora = null; renderAurora(); }
@@ -502,7 +511,7 @@ async function ensureVegavedur() {
   vvLoading = (async () => {
     try {
       const data = await getData('vegavedur.json');
-      vgInfo.vedur = data.sott ? hhmmLocal(data.sott) : null;
+      vgInfo.vedur = data.sott || null;
       vvAt = Date.now();
       const fc = vvCollection(data);
       map.addSource('vegavedur', { type: 'geojson', data: fc, attribution: 'Vegaveður: <a href="https://umferdin.is">Vegagerðin</a>' });
@@ -636,7 +645,9 @@ async function renderField() {
     setImageLayer('flotur', rasterize(g, gridFrame(field, gi), b => (b - offset) / scale, ramp.stops), field === 'sky' || field === 'vindur' ? 1 : 0.85);
     if (field === 'vindur') renderArrows(g, gi); else hideLayer('flotur-orvar');
     const model = g.models?.[gi] || 'HARMONIE';
-    showLegend(ramp, `${model === 'HARMONIE' ? 'HARMONIE (DMI, 2 km)' : 'ECMWF (9 km)'} · ${fmtTime(g.timeMs[gi])}`);
+    const age = (Date.now() - Date.parse(g.sott)) / HOUR;
+    showLegend(ramp, `${model === 'HARMONIE' ? 'HARMONIE (DMI, 2 km)' : 'ECMWF (9 km)'} · ${fmtTime(g.timeMs[gi])}` +
+      (age > 6 ? ` · ⚠ spánet sótt fyrir ${Math.round(age)} klst.` : ''));
   } finally {
     fieldBusy = false;
     if (fieldPending) { fieldPending = false; renderField(); }
