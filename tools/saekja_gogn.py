@@ -7,6 +7,7 @@ Gögn: Vegagerðin, CC BY 4.0. Notar aðeins staðalsafn Python.
 Keyrsla: python tools/saekja_gogn.py [úttaksmappa]   (sjálfgefið: data)
 """
 import json
+import math
 import os
 import sys
 import time
@@ -183,7 +184,7 @@ def fetch_grid(out_dir):
           f"til {out['times'][-1] if out['times'] else '—'}")
 
 
-def fetch_traffic(out_dir, now):
+def fetch_traffic(out_dir, now, segs, names):
     """Umferðartalningar Vegagerðarinnar: bílar síðustu 15 mín., meðalhraði, í dag og síðustu 7 daga.
     Stefnur sama talningastaðar eru sameinaðar í einn punkt."""
     print("Sæki umferð…")
@@ -214,9 +215,45 @@ def fetch_traffic(out_dir, now):
         m15 = [a["m15"] for a in grp["att"] if a["m15"] is not None]
         grp["klst"] = sum(m15) * 4 if m15 else None   # bílar á klukkustund (allar stefnur), út frá síðustu 15 mín.
         out.append(grp)
+
+    # Hver talningastaður er tengdur við næsta vegkafla (innan 400 m) svo hægt sé að lita veginn.
+    def xy(lon, lat):
+        return lon * 111320 * math.cos(math.radians(65)), lat * 110540
+
+    def dist_to_line(px, py, pts):
+        best = float("inf")
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            dx, dy = bx - ax, by - ay
+            n = dx * dx + dy * dy or 1e-9
+            t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / n))
+            ex, ey = ax + t * dx - px, ay + t * dy - py
+            best = min(best, ex * ex + ey * ey)
+        return math.sqrt(best)
+
+    seg_xy = {k: [[xy(*p) for p in line] for line in s["lines"]] for k, s in segs.items()}
+    by_seg = {}
+    for grp in out:
+        px, py = xy(grp["lon"], grp["lat"])
+        best_k, best_d = None, 400.0
+        for k, lines in seg_xy.items():
+            for line in lines:
+                d = dist_to_line(px, py, line)
+                if d < best_d:
+                    best_k, best_d = k, d
+        if best_k:
+            by_seg.setdefault(best_k, []).append(grp)
+    features = []
+    for k, grps in by_seg.items():
+        active = [g for g in grps if g["klst"] is not None]
+        main = max(active, key=lambda g: g["klst"]) if active else grps[0]
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "MultiLineString", "coordinates": segs[k]["lines"]},
+            "properties": {"vegur": names.get(k) or "", "klst": main["klst"], "teljarar": grps},
+        })
     with open(os.path.join(out_dir, "umferd.json"), "w", encoding="utf-8") as f:
-        json.dump({"sott": now, "stadir": out}, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"  {len(out)} talningastaðir")
+        json.dump({"type": "FeatureCollection", "sott": now, "features": features}, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"  {len(out)} talningastaðir, {sum(len(g) for g in by_seg.values())} tengdir við {len(features)} vegkafla")
 
 
 def main():
@@ -284,7 +321,8 @@ def main():
     print(f"  {len(stations)} veðurstöðvar")
 
     try:
-        fetch_traffic(out_dir, now)
+        names = {str(int(c["IdButur"])): c.get("FulltNafnButs") or c.get("StuttNafnButs") for c in faerd}
+        fetch_traffic(out_dir, now, segs, names)
     except Exception as e:  # noqa: BLE001
         print(f"  Umferð mistókst: {e}")
 

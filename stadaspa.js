@@ -427,11 +427,12 @@ function applyLayers() {
   }
   if (layers.umferd) ensureUmferd();
   else {
-    for (const id of ['umf-dot', 'umf-hit', 'umf-txt']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+    for (const id of UMF_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
     document.querySelectorAll('.umf-pop').forEach(n => n.remove());
   }
   $('faerdLegend').hidden = !layers.faerd;
   $('umfLegend').hidden = !layers.umferd;
+  if (map.getLayer('umf-line')) map.setPaintProperty('umf-line', 'line-offset', layers.faerd ? ['interpolate', ['linear'], ['zoom'], 5, 2, 11, 5] : 0);
   declutter();
   updateStatus();
   renderField();
@@ -506,7 +507,7 @@ async function refreshAll() {
     }
     if (grid && now - gridAt > 30 * 60e3) { grid = null; frameCache.clear(); renderField(); }
     if (map.getSource('umferd') && now - umfAt > 15 * 60e3) {
-      try { const d = await getData('umferd.json'); map.getSource('umferd').setData(umfCollection(d)); vgInfo.umferd = d.sott || null; umfAt = now; } catch {}
+      try { const d = await getData('umferd.json'); if (d.features) map.getSource('umferd').setData(umfCollection(d)); vgInfo.umferd = d.sott || null; umfAt = now; } catch {}
     }
     if (aurora && now - auroraAt > 60 * 60e3) { aurora = null; renderAurora(); }
     updateStatus();
@@ -760,41 +761,42 @@ async function renderAurora() {
   badge.hidden = false;
 }
 
-// ---------- Umferð (talningar Vegagerðarinnar) ----------
+// ---------- Umferð (talningar Vegagerðarinnar, litaðir vegkaflar) ----------
 let umfLoading = null, umfAt = 0;
-const umfCollection = data => ({ type: 'FeatureCollection', features: data.stadir.map(s => ({
-  type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
-  // Eiginleikar í GeoJSON verða að vera einföld gildi, svo stefnurnar eru geymdar sem JSON-strengur
-  properties: { nafn: s.nafn, klst: s.klst ?? -1, timi: s.timi || '', att: JSON.stringify(s.att) } })) });
+const UMF_LAYERS = ['umf-line', 'umf-hit'];
+// Eiginleikar í GeoJSON á korti verða að vera einföld gildi, svo talningastaðirnir eru geymdir sem JSON-strengur.
+const umfCollection = data => ({ type: 'FeatureCollection', features: (data.features || []).map(f => ({
+  type: 'Feature', geometry: f.geometry,
+  properties: { vegur: f.properties.vegur || '', klst: f.properties.klst ?? -1, teljarar: JSON.stringify(f.properties.teljarar || []) } })) });
 async function ensureUmferd() {
-  if (map.getLayer('umf-dot')) { for (const id of ['umf-dot', 'umf-hit', 'umf-txt']) map.setLayoutProperty(id, 'visibility', 'visible'); return; }
+  if (map.getLayer('umf-line')) { for (const id of UMF_LAYERS) map.setLayoutProperty(id, 'visibility', 'visible'); return; }
   if (umfLoading) return umfLoading;
   umfLoading = (async () => {
     try {
       const data = await getData('umferd.json');
+      if (!data.features) throw new Error('eldra snið');
       vgInfo.umferd = data.sott || null;
       umfAt = Date.now();
       const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
       map.addSource('umferd', { type: 'geojson', data: umfCollection(data), attribution: 'Umferð: <a href="https://umferdin.is">Vegagerðin</a>' });
-      // Stærð eftir bílum á klst.; litur frá ljósbláu (lítil umferð) yfir í dökkfjólublátt (mikil). Óvirkir teljarar gráir.
-      map.addLayer({ id: 'umf-dot', type: 'circle', source: 'umferd', paint: {
-        'circle-radius': ['case', ['<', ['get', 'klst'], 0], 3.5,
-          ['interpolate', ['linear'], ['sqrt', ['get', 'klst']], 0, 3.5, 10, 6, 30, 10, 65, 16]],
-        'circle-color': ['case', ['<', ['get', 'klst'], 0], '#c3c8cf',
+      // Vegur litaður eftir bílum á klst.: ljósblátt (lítil umferð) → dökkblátt → fjólublátt → vínrautt (mikil). Óvirkur teljari: grár.
+      map.addLayer({ id: 'umf-line', type: 'line', source: 'umferd', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: {
+        'line-color': ['case', ['<', ['get', 'klst'], 0], '#b8bec7',
           ['step', ['get', 'klst'], '#9ec5ea', 60, '#5b9bd8', 300, '#2f63c4', 1000, '#5b34b0', 2500, '#a01d72']],
-        'circle-opacity': 0.85, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.3 } }, firstSymbol);
-      map.addLayer({ id: 'umf-txt', type: 'symbol', source: 'umferd', minzoom: 9, filter: ['>=', ['get', 'klst'], 0],
-        layout: { 'text-field': ['to-string', ['get', 'klst']], 'text-size': 11, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] },
-        paint: { 'text-color': '#2f3a8a', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
-      map.addLayer({ id: 'umf-hit', type: 'circle', source: 'umferd', paint: { 'circle-radius': 14, 'circle-opacity': 0 } });
-      const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'vv-pop umf-pop', maxWidth: '280px' });
-      const showPop = e => { const f = e.features[0]; pop.setLngLat(f.geometry.coordinates).setHTML(umfHtml(f.properties)).addTo(map); };
+        'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.2, 8, 3.5, 11, 6],
+        'line-opacity': 0.9,
+        // Ef færð er líka sýnd er umferðin dregin aðeins til hliðar svo báðar sjáist
+        'line-offset': layers.faerd ? ['interpolate', ['linear'], ['zoom'], 5, 2, 11, 5] : 0,
+      } }, firstSymbol);
+      map.addLayer({ id: 'umf-hit', type: 'line', source: 'umferd', paint: { 'line-width': 16, 'line-opacity': 0 } });
+      const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'vv-pop umf-pop', maxWidth: '290px' });
+      const showPop = e => { pop.setLngLat(e.lngLat).setHTML(umfHtml(e.features[0].properties)).addTo(map); };
       map.on('mousemove', 'umf-hit', e => { map.getCanvas().style.cursor = 'pointer'; showPop(e); });
       map.on('mouseleave', 'umf-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
       map.on('click', e => {
         const f = map.getLayer('umf-hit') && map.getLayoutProperty('umf-hit', 'visibility') !== 'none'
           ? map.queryRenderedFeatures(e.point, { layers: ['umf-hit'] }) : [];
-        if (f.length) showPop({ features: f }); else pop.remove();
+        if (f.length) showPop({ features: f, lngLat: e.lngLat }); else pop.remove();
       });
     } catch (e) {
       vgInfo.umferd = null;
@@ -806,26 +808,27 @@ async function ensureUmferd() {
   })();
   return umfLoading;
 }
-// Kubbur fyrir talningastað: bílar á klst. núna, hver stefna fyrir sig og súlurit síðustu 7 daga.
+// Kubbur fyrir vegkafla: bílar á klst. núna á hverjum talningastað, stefnur og súlurit síðustu 7 daga.
 function umfHtml(p) {
-  let att = [];
-  try { att = JSON.parse(p.att); } catch {}
-  const klst = +p.klst;
-  const t = Date.parse(p.timi);
-  let html = `<div class="vv-meta" style="border:0;margin:0;padding:0"><strong>${esc(p.nafn)}</strong></div>`;
-  html += klst >= 0
-    ? `<div class="vv-row">${thousands(klst)} <small style="font-size:13px;font-weight:600">bílar/klst núna</small></div>`
-    : `<div class="umf-off">Teljarinn hefur ekki sent gögn nýlega.</div>`;
-  for (const a of att) {
-    if (!a.virkur) continue;
-    const parts = [`${a.m15 ?? '—'} á 15 mín.`];
-    if (a.hradi != null) parts.push(`${a.hradi} km/klst`);
-    if (a.idag != null) parts.push(`${thousands(a.idag)} í dag`);
-    html += `<div class="umf-dir"><span>${esc(a.stefna || '')}</span> ${parts.join(' · ')}</div>`;
+  let teljarar = [];
+  try { teljarar = JSON.parse(p.teljarar); } catch {}
+  let html = `<div class="vv-meta" style="border:0;margin:0;padding:0"><strong>${esc(p.vegur)}</strong></div>`;
+  const active = teljarar.filter(t => t.klst != null).sort((a, b) => b.klst - a.klst);
+  if (!active.length) html += `<div class="umf-off">Teljarinn á þessum kafla hefur ekki sent gögn nýlega.</div>`;
+  for (const t of active) {
+    html += `<div class="vv-row" style="margin-top:4px">${thousands(t.klst)} <small style="font-size:12.5px;font-weight:600">bílar/klst · ${esc(t.nafn)}</small></div>`;
+    for (const a of t.att || []) {
+      if (!a.virkur) continue;
+      const parts = [`${a.m15 ?? '—'} á 15 mín.`];
+      if (a.hradi != null) parts.push(`${a.hradi} km/klst`);
+      if (a.idag != null) parts.push(`${thousands(a.idag)} í dag`);
+      html += `<div class="umf-dir"><span>${esc(a.stefna || '')}</span> ${parts.join(' · ')}</div>`;
+    }
   }
-  // Dagsumferð síðustu 7 daga (allar stefnur samanlagðar); dagar[0] er gærdagurinn
+  // Dagsumferð síðustu 7 daga á fjölfarnasta talningastaðnum (allar stefnur samanlagðar); dagar[0] er gærdagurinn
+  const main = active[0] || teljarar[0];
   const days = Array.from({ length: 7 }, (_, i) => {
-    const vals = att.map(a => a.dagar?.[i]).filter(v => v != null);
+    const vals = (main?.att || []).map(a => a.dagar?.[i]).filter(v => v != null);
     return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
   });
   const max = Math.max(1, ...days.filter(v => v != null));
@@ -836,8 +839,9 @@ function umfHtml(p) {
       return `<div class="umf-bar" title="${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}.${d.getUTCMonth() + 1}: ${v == null ? '—' : thousands(v)} bílar">` +
         `<i style="height:${v == null ? 0 : Math.max(2, Math.round(v / max * 34))}px"></i><span>${WEEKDAYS[d.getUTCDay()]}</span></div>`;
     }).reverse().join('');
-    html += `<div class="umf-week"><small>Bílar á dag, síðustu 7 daga (mest ${thousands(max)})</small><div class="umf-bars">${bars}</div></div>`;
+    html += `<div class="umf-week"><small>Bílar á dag við ${esc(main.nafn)}, síðustu 7 daga (mest ${thousands(max)})</small><div class="umf-bars">${bars}</div></div>`;
   }
+  const t = Date.parse(main?.timi);
   if (Number.isFinite(t)) html += `<div class="vv-meta">Talið til ${pad(new Date(t).getUTCHours())}:${pad(new Date(t).getUTCMinutes())} · Vegagerðin</div>`;
   return html;
 }
