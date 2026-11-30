@@ -931,15 +931,21 @@ function gridValueAt(name, gi, lat, lon) {
 }
 // Graf: hiti og vindur síðustu 3 daga (mælt, heil lína) og næstu 2 daga (spá, brotalína), með 0 °C línu.
 function vvChart(s) {
-  const now = Date.now(), t0 = now - 72 * HOUR, t1 = now + 48 * HOUR;
+  const now = Date.now(), t1 = now + 48 * HOUR;
   const past = Object.entries(vvSaga?.st?.[String(s.nr)] || {}).map(([h, v]) => ({ t: Date.parse(h + ':00:00Z'), air: v[0], road: v[1], wind: v[2], gust: v[3] }))
-    .filter(p => p.t >= t0 && p.t <= now).sort((a, b) => a.t - b.t);
+    .filter(p => p.t >= now - 72 * HOUR && p.t <= now).sort((a, b) => a.t - b.t);
+  // Nýjasta mæling (úr færðargögnunum) bætist við ef hún er ekki komin í söguna
+  const mt = (() => { const m = String(s.timi || '').match(/^(\d\d)\.(\d\d)\.(\d{4}) (\d\d):(\d\d)/); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null; })();
+  if (mt && (!past.length || mt > past[past.length - 1].t + 10 * 60e3)) past.push({ t: mt, air: s.hiti, road: s.veghiti, wind: s.vindur, gust: s.hvida });
+  // Kvarðinn byrjar þar sem mælingarnar byrja (að lágmarki 6 klst., að hámarki 3 dagar aftur)
+  const t0 = Math.min(now - 6 * HOUR, Math.max(now - 72 * HOUR, (past[0]?.t ?? now) - HOUR));
   const fc = [];
   if (grid) grid.timeMs.forEach((t, gi) => { if (t > now - HOUR && t <= t1) fc.push({ t, air: gridValueAt('hiti', gi, s.lat, s.lon), wind: gridValueAt('vindur', gi, s.lat, s.lon) }); });
   if (!past.length && !fc.length) return grid ? '' : '<div class="umf-week"><small>Sæki spá…</small></div>';
   const W = 260, L = 26, R = 6, x = t => L + (t - t0) * (W - L - R) / (t1 - t0);
+  const dots = (pts, key, y, c) => pts.filter(p => p[key] != null).map(p => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p[key]).toFixed(1)}" r="${pts.length < 4 ? 3 : 1.4}" fill="${c}"/>`).join('');
   const pathOf = (pts, key, y) => { let d = '', pen = false; pts.forEach(p => { const v = p[key]; if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; }); return d; };
-  const axisDays = (H, B) => { let a = ''; for (let t = Math.ceil(t0 / 864e5) * 864e5; t <= t1; t += 864e5) a += `<line x1="${x(t)}" x2="${x(t)}" y1="4" y2="${H - B}" stroke="#eef0f3"/><text x="${x(t) + 2}" y="${H - 3}">${WEEKDAYS[new Date(t).getUTCDay()]}</text>`; return a; };
+  const axisDays = (H, B) => { let a = ''; for (let t = Math.ceil(t0 / 864e5) * 864e5; t <= t1; t += 864e5) a += `<line x1="${x(t)}" x2="${x(t)}" y1="4" y2="${H - B}" stroke="#e3e6ea"/><text x="${x(t) + 2}" y="${H - 3}">${WEEKDAYS[new Date(t).getUTCDay()]}</text>`; return a; };
   // Hiti
   const temps = [...past.flatMap(p => [p.air, p.road]), ...fc.map(p => p.air)].filter(v => v != null);
   const lo = Math.min(-2, Math.floor(Math.min(...temps) - 1)), hi = Math.max(2, Math.ceil(Math.max(...temps) + 1));
@@ -950,6 +956,7 @@ function vvChart(s) {
   svg += `<line x1="${x(now)}" x2="${x(now)}" y1="4" y2="${H1 - B1}" stroke="#20262e" stroke-dasharray="2 2"/>`;
   svg += `<path d="${pathOf(past, 'road', yT)}" fill="none" stroke="#7048e8" stroke-width="1.6"/>`;
   svg += `<path d="${pathOf(past, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2.2"/>`;
+  svg += dots(past, 'road', yT, '#7048e8') + dots(past, 'air', yT, '#d0141e');
   svg += `<path d="${pathOf(fc, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
   // Vindur
   const winds = [...past.flatMap(p => [p.wind, p.gust]), ...fc.map(p => p.wind)].filter(v => v != null);
@@ -960,6 +967,7 @@ function vvChart(s) {
   svg2 += `<line x1="${x(now)}" x2="${x(now)}" y1="4" y2="${H2 - B2}" stroke="#20262e" stroke-dasharray="2 2"/>`;
   svg2 += `<path d="${pathOf(past, 'gust', yW)}" fill="none" stroke="#8ccf9a" stroke-width="1.4" stroke-dasharray="1.5 2"/>`;
   svg2 += `<path d="${pathOf(past, 'wind', yW)}" fill="none" stroke="#16844a" stroke-width="2"/>`;
+  svg2 += dots(past, 'wind', yW, '#16844a');
   svg2 += `<path d="${pathOf(fc, 'wind', yW)}" fill="none" stroke="#16844a" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
   // Hvers má vænta: frost/hláka og mesti vindur næsta sólarhring (spá á lofthita, ekki veghita)
   const next = fc.filter(p => p.t <= now + 24 * HOUR && p.air != null);
@@ -974,7 +982,7 @@ function vvChart(s) {
   }
   return `<div class="umf-week"><small>Hiti og vindur · síðustu 3 dagar og spá 2 daga</small>${svg}${svg2}` +
     `<div class="umf-leg"><span style="color:#d0141e">━ Lofthiti</span><span style="color:#7048e8">━ Veghiti</span><span style="color:#16844a">━ Vindur</span><span style="color:#6b7280">╍ Spá</span></div>` +
-    (past.length < 6 ? '<div class="vv-meta" style="border:0;padding:0">Mælingasaga byggist upp næstu 3 daga.</div>' : '') +
+    (past.length && past[0].t > now - 60 * HOUR ? `<div class="vv-meta" style="border:0;padding:0">Mælingar ná aftur til ${WEEKDAYS[new Date(past[0].t).getUTCDay()].toLowerCase()}. kl. ${pad(new Date(past[0].t).getUTCHours())}; sagan lengist upp í 3 daga.</div>` : '') +
     (hints.length ? `<div class="umf-hint">${hints.join('<br>')}</div>` : '') + '</div>';
 }
 
