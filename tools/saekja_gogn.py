@@ -18,6 +18,8 @@ UA = {"User-Agent": "vedur-kort/1.0 (opid hobbyverkefni; ein fyrirspurn a ~15 mi
 GEOMETRY_URL = ("https://gagnaveita.vegagerdin.is/geoserver/gis/ows?service=WFS&version=1.0.0"
                 "&request=GetFeature&typeName=gis:umferdinferlar2022_1&srsName=EPSG:4326&outputFormat=application/json")
 FAERD_URL = "https://gagnaveita.vegagerdin.is/api/faerd2017_1"
+UMFERD_URL = ("https://gagnaveita.vegagerdin.is/geoserver/gis/ows?service=WFS&version=1.0.0"
+              "&request=GetFeature&typeName=gis:umferdvika_2021_1&srsName=EPSG:4326&outputFormat=application/json")
 VEDUR_URL = "https://gagnaveita.vegagerdin.is/api/vedur2014_1"
 GEOMETRY_MAX_AGE = 7 * 24 * 3600   # vegakaflar breytast sjaldan; sóttir aftur vikulega
 
@@ -181,6 +183,42 @@ def fetch_grid(out_dir):
           f"til {out['times'][-1] if out['times'] else '—'}")
 
 
+def fetch_traffic(out_dir, now):
+    """Umferðartalningar Vegagerðarinnar: bílar síðustu 15 mín., meðalhraði, í dag og síðustu 7 daga.
+    Stefnur sama talningastaðar eru sameinaðar í einn punkt."""
+    print("Sæki umferð…")
+    raw = fetch_json(UMFERD_URL)
+    groups = {}
+    for feat in raw.get("features", []):
+        g, p = feat.get("geometry"), feat.get("properties", {})
+        if not g or not p.get("NAFN"):
+            continue
+        lon, lat = g["coordinates"][:2]
+        # Stefnur sama staðar liggja nokkrum metrum hvor frá annarri: sameinað eftir nafni og ~300 m hnitaramma
+        key = (p["NAFN"].strip(), round(lat * 300), round(lon * 150))
+        grp = groups.setdefault(key, {"nafn": p["NAFN"].strip(), "lat": round(lat, 5), "lon": round(lon, 5), "timi": None, "att": []})
+        # Teljari sem hefur ekki sent gögn síðustu 2 klst. telst óvirkur: 15 mín. tölur hans eru ekki sýndar sem „núna“
+        timi = p.get("DAGS_SIDUSTUGAGNA")
+        try:
+            fresh = (datetime.now(timezone.utc) - datetime.strptime(timi, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() < 7200
+        except Exception:  # noqa: BLE001
+            fresh = False
+        if fresh and (grp["timi"] is None or timi > grp["timi"]):
+            grp["timi"] = timi
+        grp["att"].append({
+            "stefna": p.get("STEFNA"), "m15": p.get("UMF_15MIN") if fresh else None, "hradi": p.get("MEDALHRADI_15MIN") if fresh else None,
+            "idag": p.get("UMF_I_DAG") if fresh else None, "dagar": [p.get(f"UMF_DAGUR{i}") for i in range(1, 8)], "virkur": fresh,
+        })
+    out = []
+    for grp in groups.values():
+        m15 = [a["m15"] for a in grp["att"] if a["m15"] is not None]
+        grp["klst"] = sum(m15) * 4 if m15 else None   # bílar á klukkustund (allar stefnur), út frá síðustu 15 mín.
+        out.append(grp)
+    with open(os.path.join(out_dir, "umferd.json"), "w", encoding="utf-8") as f:
+        json.dump({"sott": now, "stadir": out}, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"  {len(out)} talningastaðir")
+
+
 def main():
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "data"
     os.makedirs(out_dir, exist_ok=True)
@@ -244,6 +282,11 @@ def main():
     with open(os.path.join(out_dir, "vegavedur.json"), "w", encoding="utf-8") as f:
         json.dump({"sott": now, "stodvar": stations}, f, ensure_ascii=False, separators=(",", ":"))
     print(f"  {len(stations)} veðurstöðvar")
+
+    try:
+        fetch_traffic(out_dir, now)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Umferð mistókst: {e}")
 
 
 if __name__ == "__main__":

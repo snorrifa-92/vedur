@@ -97,6 +97,16 @@
   .fl-lbl { position: relative; height: 14px; color: var(--muted); font-size: 10.5px; margin: 0 6px; }
   .fl-lbl span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   .fl-note { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .umf-chips { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 4px; font-size: 11px; }
+  .umf-chips span { display: inline-flex; align-items: center; gap: 4px; }
+  .umf-chips i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .umf-dir { font-size: 12.5px; margin-top: 2px; } .umf-dir span { font-weight: 700; }
+  .umf-off { font-size: 12.5px; color: var(--muted); margin: 2px 0; }
+  .umf-week { margin-top: 6px; } .umf-week small { color: var(--muted); font-size: 11px; }
+  .umf-bars { display: flex; gap: 4px; align-items: flex-end; height: 50px; margin-top: 2px; }
+  .umf-bar { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; width: 26px; height: 100%; }
+  .umf-bar i { width: 14px; background: #5b6fd1; border-radius: 2px 2px 0 0; }
+  .umf-bar span { font-size: 10px; color: var(--muted); }
   .stale { color: #c0392b; font-weight: 600; white-space: nowrap; }
   .kp-badge { width: 240px; }
   .kp-badge small { color: var(--muted); }
@@ -238,11 +248,18 @@
       <details id="faerdLegend" class="faerd-legend" hidden><summary>Færð</summary><div class="lg"></div></details>
       <div class="map-br">
         <div id="kpBadge" class="kp-badge" hidden></div>
+        <div id="umfLegend" class="field-legend umf-legend" hidden>
+          <div class="fl-title">Umferð <small>(bílar/klst, síðustu 15 mín.)</small></div>
+          <div class="umf-chips"><span><i style="background:#9ec5ea"></i>&lt;60</span><span><i style="background:#5b9bd8"></i>60–300</span>
+            <span><i style="background:#2f63c4"></i>300–1.000</span><span><i style="background:#5b34b0"></i>1.000–2.500</span>
+            <span><i style="background:#a01d72"></i>2.500+</span><span><i style="background:#c3c8cf"></i>óvirkur</span></div>
+        </div>
         <div id="fieldLegend" class="field-legend" hidden></div>
       </div>
     </div>
     <p class="note">Dragðu kortið og þystu inn og út; fleiri stöðvar birtast eftir því sem farið er nær. Hiti í °C (rauður, blár undir frostmarki),
       vindhraði í m/s og ör sem sýnir í hvaða átt vindurinn blæs (rauð ör: 20 m/s eða meira). Smelltu á stöð til að opna spárit fyrir hana.
+      Umferð sýnir bíla á klukkustund út frá talningum Vegagerðarinnar síðustu 15 mínútur; færðu músina yfir punkt til að sjá stefnur og síðustu 7 daga.
       Örvatakkar og sleðinn breyta tíma.</p>
     <p class="note"><strong>Færð og vegaveður</strong> eru frá Vegagerðinni og uppfærast á um 15 mínútna fresti. Þau geta verið úrelt –
       kannaðu alltaf <a href="https://umferdin.is">umferdin.is</a> eða hringdu í 1777 áður en lagt er af stað. Vegaveður sýnir meðalvind (hviður) í m/s, mælt núna.</p>

@@ -32,7 +32,7 @@ const LAYERS_KEY = 'vedur.kort.log', VIEW_KEY = 'vedur.kort.sjonarhorn';
 const LAYER_DEFS = [
   ['spa', 'Veðurspá á stöðvum', true], ['ornefni', 'Örnefni', true], ['vegir', 'Vegir', true],
   ['landslag', 'Landslag', true], ['faerd', 'Færð á vegum', false], ['vegavedur', 'Vegaveður (mælingar núna)', false],
-  ['nordurljos', 'Norðurljósaspá', false],
+  ['umferd', 'Umferð (núna)', false], ['nordurljos', 'Norðurljósaspá', false],
 ];
 // Litaðir veðurfletir úr spáneti (data/net.json). Aðeins einn í einu.
 const FIELDS = [['', 'Enginn'], ['vindur', 'Vindur'], ['urkoma', 'Úrkoma'], ['hiti', 'Hiti'], ['sky', 'Skýjahula']];
@@ -70,7 +70,7 @@ if (!RAMPS[field]) field = '';
 let map = null, mapReady = false, libPromise = null;
 const forecasts = {};                 // stöð -> { tími(ms): röð }
 const fetched = new Set(), inflight = new Set();
-let times = [], idx = 0, atime = null, fetchedAt = 0, vgInfo = { faerd: null, vedur: null }, newerRun = false;
+let times = [], idx = 0, atime = null, fetchedAt = 0, vgInfo = { faerd: null, vedur: null, umferd: null }, newerRun = false;
 const markers = new Map();            // stöð -> { marker, el }
 
 // ---------- Hjálparföll ----------
@@ -345,6 +345,7 @@ function updateStatus() {
   if (atime) parts.push(`Staðaspá Veðurstofunnar gerð ${fmtDay(atime)} kl. ${pad(new Date(atime).getUTCHours())}:00`);
   if (layers.faerd && vgInfo.faerd) parts.push(`færð sótt ${stamp(vgInfo.faerd, 45)}`);
   if (layers.vegavedur && vgInfo.vedur) parts.push(`vegaveður sótt ${stamp(vgInfo.vedur, 45)}`);
+  if (layers.umferd && vgInfo.umferd) parts.push(`umferð sótt ${stamp(vgInfo.umferd, 45)}`);
   $('stadStatus').innerHTML = parts.join(' · ');   // aðeins okkar eigin texti (tímar og föst orð)
 }
 
@@ -424,7 +425,13 @@ function applyLayers() {
     for (const id of ['vv-dot', 'vv-hit']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
     document.querySelectorAll('.vv-pop').forEach(n => n.remove());
   }
+  if (layers.umferd) ensureUmferd();
+  else {
+    for (const id of ['umf-dot', 'umf-hit', 'umf-txt']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+    document.querySelectorAll('.umf-pop').forEach(n => n.remove());
+  }
   $('faerdLegend').hidden = !layers.faerd;
+  $('umfLegend').hidden = !layers.umferd;
   declutter();
   updateStatus();
   renderField();
@@ -455,7 +462,8 @@ async function ensureFaerd() {
         } }, firstSymbol);
       map.on('click', 'faerd', e => {
         // Veðurstöð á veginum gengur fyrir (sinn eigin kubbur)
-        if (map.getLayer('vv-hit') && map.queryRenderedFeatures(e.point, { layers: ['vv-hit'] }).length) return;
+        const own = ['vv-hit', 'umf-hit'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (own.length && map.queryRenderedFeatures(e.point, { layers: own }).length) return;
         const p = e.features[0].properties;
         new maplibregl.Popup({ maxWidth: '280px' }).setLngLat(e.lngLat).setHTML(
           `<strong>${esc(p.nafn)}</strong><br>${esc(p.lysing)}${p.vidbot && p.vidbot !== 'null' ? ' · ' + esc(p.vidbot) : ''}` +
@@ -497,6 +505,9 @@ async function refreshAll() {
       try { const d = await getData('vegavedur.json'); map.getSource('vegavedur').setData(vvCollection(d)); vgInfo.vedur = d.sott || null; vvAt = now; } catch {}
     }
     if (grid && now - gridAt > 30 * 60e3) { grid = null; frameCache.clear(); renderField(); }
+    if (map.getSource('umferd') && now - umfAt > 15 * 60e3) {
+      try { const d = await getData('umferd.json'); map.getSource('umferd').setData(umfCollection(d)); vgInfo.umferd = d.sott || null; umfAt = now; } catch {}
+    }
     if (aurora && now - auroraAt > 60 * 60e3) { aurora = null; renderAurora(); }
     updateStatus();
   } finally {
@@ -747,6 +758,88 @@ async function renderAurora() {
       `<br>Kp ${fmt(kp, 1)}, ${source}</small>`;
   }
   badge.hidden = false;
+}
+
+// ---------- Umferð (talningar Vegagerðarinnar) ----------
+let umfLoading = null, umfAt = 0;
+const umfCollection = data => ({ type: 'FeatureCollection', features: data.stadir.map(s => ({
+  type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
+  // Eiginleikar í GeoJSON verða að vera einföld gildi, svo stefnurnar eru geymdar sem JSON-strengur
+  properties: { nafn: s.nafn, klst: s.klst ?? -1, timi: s.timi || '', att: JSON.stringify(s.att) } })) });
+async function ensureUmferd() {
+  if (map.getLayer('umf-dot')) { for (const id of ['umf-dot', 'umf-hit', 'umf-txt']) map.setLayoutProperty(id, 'visibility', 'visible'); return; }
+  if (umfLoading) return umfLoading;
+  umfLoading = (async () => {
+    try {
+      const data = await getData('umferd.json');
+      vgInfo.umferd = data.sott || null;
+      umfAt = Date.now();
+      const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+      map.addSource('umferd', { type: 'geojson', data: umfCollection(data), attribution: 'Umferð: <a href="https://umferdin.is">Vegagerðin</a>' });
+      // Stærð eftir bílum á klst.; litur frá ljósbláu (lítil umferð) yfir í dökkfjólublátt (mikil). Óvirkir teljarar gráir.
+      map.addLayer({ id: 'umf-dot', type: 'circle', source: 'umferd', paint: {
+        'circle-radius': ['case', ['<', ['get', 'klst'], 0], 3.5,
+          ['interpolate', ['linear'], ['sqrt', ['get', 'klst']], 0, 3.5, 10, 6, 30, 10, 65, 16]],
+        'circle-color': ['case', ['<', ['get', 'klst'], 0], '#c3c8cf',
+          ['step', ['get', 'klst'], '#9ec5ea', 60, '#5b9bd8', 300, '#2f63c4', 1000, '#5b34b0', 2500, '#a01d72']],
+        'circle-opacity': 0.85, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.3 } }, firstSymbol);
+      map.addLayer({ id: 'umf-txt', type: 'symbol', source: 'umferd', minzoom: 9, filter: ['>=', ['get', 'klst'], 0],
+        layout: { 'text-field': ['to-string', ['get', 'klst']], 'text-size': 11, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] },
+        paint: { 'text-color': '#2f3a8a', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+      map.addLayer({ id: 'umf-hit', type: 'circle', source: 'umferd', paint: { 'circle-radius': 14, 'circle-opacity': 0 } });
+      const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'vv-pop umf-pop', maxWidth: '280px' });
+      const showPop = e => { const f = e.features[0]; pop.setLngLat(f.geometry.coordinates).setHTML(umfHtml(f.properties)).addTo(map); };
+      map.on('mousemove', 'umf-hit', e => { map.getCanvas().style.cursor = 'pointer'; showPop(e); });
+      map.on('mouseleave', 'umf-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
+      map.on('click', e => {
+        const f = map.getLayer('umf-hit') && map.getLayoutProperty('umf-hit', 'visibility') !== 'none'
+          ? map.queryRenderedFeatures(e.point, { layers: ['umf-hit'] }) : [];
+        if (f.length) showPop({ features: f }); else pop.remove();
+      });
+    } catch (e) {
+      vgInfo.umferd = null;
+      $('stadStatus').textContent = 'Umferðargögn eru ekki tiltæk í augnablikinu.';
+    } finally {
+      umfLoading = null;
+      updateStatus();
+    }
+  })();
+  return umfLoading;
+}
+// Kubbur fyrir talningastað: bílar á klst. núna, hver stefna fyrir sig og súlurit síðustu 7 daga.
+function umfHtml(p) {
+  let att = [];
+  try { att = JSON.parse(p.att); } catch {}
+  const klst = +p.klst;
+  const t = Date.parse(p.timi);
+  let html = `<div class="vv-meta" style="border:0;margin:0;padding:0"><strong>${esc(p.nafn)}</strong></div>`;
+  html += klst >= 0
+    ? `<div class="vv-row">${thousands(klst)} <small style="font-size:13px;font-weight:600">bílar/klst núna</small></div>`
+    : `<div class="umf-off">Teljarinn hefur ekki sent gögn nýlega.</div>`;
+  for (const a of att) {
+    if (!a.virkur) continue;
+    const parts = [`${a.m15 ?? '—'} á 15 mín.`];
+    if (a.hradi != null) parts.push(`${a.hradi} km/klst`);
+    if (a.idag != null) parts.push(`${thousands(a.idag)} í dag`);
+    html += `<div class="umf-dir"><span>${esc(a.stefna || '')}</span> ${parts.join(' · ')}</div>`;
+  }
+  // Dagsumferð síðustu 7 daga (allar stefnur samanlagðar); dagar[0] er gærdagurinn
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const vals = att.map(a => a.dagar?.[i]).filter(v => v != null);
+    return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
+  });
+  const max = Math.max(1, ...days.filter(v => v != null));
+  if (days.some(v => v != null)) {
+    const base = Date.now();
+    const bars = days.map((v, i) => {
+      const d = new Date(base - (i + 1) * 864e5);
+      return `<div class="umf-bar" title="${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}.${d.getUTCMonth() + 1}: ${v == null ? '—' : thousands(v)} bílar">` +
+        `<i style="height:${v == null ? 0 : Math.max(2, Math.round(v / max * 34))}px"></i><span>${WEEKDAYS[d.getUTCDay()]}</span></div>`;
+    }).reverse().join('');
+    html += `<div class="umf-week"><small>Bílar á dag, síðustu 7 daga (mest ${thousands(max)})</small><div class="umf-bars">${bars}</div></div>`;
+  }
+  if (Number.isFinite(t)) html += `<div class="vv-meta">Talið til ${pad(new Date(t).getUTCHours())}:${pad(new Date(t).getUTCMinutes())} · Vegagerðin</div>`;
+  return html;
 }
 
 // Kubbur fyrir veðurstöð Vegagerðarinnar: hiti, vindur (hviður), umferð og nánari upplýsingar.

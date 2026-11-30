@@ -43,6 +43,7 @@ jobs:
             _site/data/net.json
             _site/data/faerd.json
             _site/data/vegavedur.json
+            _site/data/umferd.json
           key: gogn-${{ github.run_id }}
           restore-keys: gogn-
 
