@@ -970,7 +970,7 @@ function vvChart(s) {
   svg += regions();
   svg += `<path d="${pathOf(past, 'road', yT)}" fill="none" stroke="#7048e8" stroke-width="1.6"/>`;
   svg += `<path d="${pathOf(past, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2.2"/>`;
-  svg += dots(past, 'road', yT, '#7048e8') + dots(past, 'air', yT, '#d0141e');
+  svg += dots(past, 'air', yT, '#d0141e') + dots(past, 'road', yT, '#7048e8');   // veghiti ofan á svo hann sjáist
   svg += `<path d="${pathOf(fc, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
   // Vindur
   const winds = [...past.flatMap(p => [p.wind, p.gust]), ...fc.map(p => p.wind)].filter(v => v != null);

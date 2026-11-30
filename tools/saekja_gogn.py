@@ -429,9 +429,9 @@ def main():
             hour = t.strftime("%Y-%m-%dT%H")   # íslenskur tími = UTC
             vsaga["st"].setdefault(str(st["nr"]), {})[hour] = [st["hiti"], st["veghiti"], st["vindur"], st["hvida"]]
         # Fyrri dagar: Vegagerðin geymir ekki eldri mælingar, en Veðurstofan birtir klukkutímamælingar síðustu
-        # 4 daga fyrir stöðvar í sínu kerfi. Sótt einu sinni fyrir hverja stöð (um 30 í keyrslu, svo álagið dreifist).
+        # 4 daga fyrir stöðvar í sínu kerfi. Sótt einu sinni fyrir hverja stöð (allt að 90 í keyrslu).
         done = set(vsaga.get("vi_sott", []))
-        todo = [st for st in stations if st.get("vi") and str(st["nr"]) not in done][:30]
+        todo = [st for st in stations if st.get("vi") and str(st["nr"]) not in done][:90]
         if todo:
             build = vi_build_id()
             for st in todo:
