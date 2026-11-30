@@ -507,7 +507,7 @@ async function refreshAll() {
     }
     if (grid && now - gridAt > 30 * 60e3) { grid = null; frameCache.clear(); renderField(); }
     if (map.getSource('umferd') && now - umfAt > 15 * 60e3) {
-      try { const d = await getData('umferd.json'); if (d.features) map.getSource('umferd').setData(umfCollection(d)); vgInfo.umferd = d.sott || null; umfAt = now; } catch {}
+      try { const d = await getData('umferd.json'); if (d.features) map.getSource('umferd').setData(umfCollection(d)); vgInfo.umferd = d.sott || null; umfAt = now; getData('umferd_saga.json').then(s => { umfSaga = s; }).catch(() => {}); } catch {}
     }
     if (aurora && now - auroraAt > 60 * 60e3) { aurora = null; renderAurora(); }
     updateStatus();
@@ -762,7 +762,7 @@ async function renderAurora() {
 }
 
 // ---------- Umferð (talningar Vegagerðarinnar, litaðir vegkaflar) ----------
-let umfLoading = null, umfAt = 0;
+let umfLoading = null, umfAt = 0, umfSaga = null;
 const UMF_LAYERS = ['umf-line', 'umf-hit'];
 // Eiginleikar í GeoJSON á korti verða að vera einföld gildi, svo talningastaðirnir eru geymdir sem JSON-strengur.
 const umfCollection = data => ({ type: 'FeatureCollection', features: (data.features || []).map(f => ({
@@ -776,6 +776,7 @@ async function ensureUmferd() {
       const data = await getData('umferd.json');
       if (!data.features) throw new Error('eldra snið');
       vgInfo.umferd = data.sott || null;
+      getData('umferd_saga.json').then(s => { umfSaga = s; }).catch(() => {});
       umfAt = Date.now();
       const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
       map.addSource('umferd', { type: 'geojson', data: umfCollection(data), attribution: 'Umferð: <a href="https://umferdin.is">Vegagerðin</a>' });
@@ -825,25 +826,45 @@ function umfHtml(p) {
       html += `<div class="umf-dir"><span>${esc(a.stefna || '')}</span> ${parts.join(' · ')}</div>`;
     }
   }
-  // Dagsumferð síðustu 7 daga á fjölfarnasta talningastaðnum (allar stefnur samanlagðar); dagar[0] er gærdagurinn
+  // Línugraf: umferð á klst. í dag, í gær og sama vikudag fyrir viku (sem bendir til þess sem búast má við næstu klst.)
   const main = active[0] || teljarar[0];
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const vals = (main?.att || []).map(a => a.dagar?.[i]).filter(v => v != null);
-    return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
-  });
-  const max = Math.max(1, ...days.filter(v => v != null));
-  if (days.some(v => v != null)) {
-    const base = Date.now();
-    const bars = days.map((v, i) => {
-      const d = new Date(base - (i + 1) * 864e5);
-      return `<div class="umf-bar" title="${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}.${d.getUTCMonth() + 1}: ${v == null ? '—' : thousands(v)} bílar">` +
-        `<i style="height:${v == null ? 0 : Math.max(2, Math.round(v / max * 34))}px"></i><span>${WEEKDAYS[d.getUTCDay()]}</span></div>`;
-    }).reverse().join('');
-    html += `<div class="umf-week"><small>Bílar á dag við ${esc(main.nafn)}, síðustu 7 daga (mest ${thousands(max)})</small><div class="umf-bars">${bars}</div></div>`;
-  }
+  if (main) html += umfChart(main);
   const t = Date.parse(main?.timi);
   if (Number.isFinite(t)) html += `<div class="vv-meta">Talið til ${pad(new Date(t).getUTCHours())}:${pad(new Date(t).getUTCMinutes())} · Vegagerðin</div>`;
   return html;
+}
+
+function umfChart(teljari) {
+  const ids = (teljari.ids || []).map(String).filter(id => umfSaga?.ids?.[id]);
+  if (!ids.length) return umfSaga ? '' : '<div class="umf-week"><small>Sæki umferðarsögu…</small></div>';
+  const iso = ms => new Date(ms).toISOString().slice(0, 10);
+  const now = Date.now(), today = iso(now), hourNow = new Date(now).getUTCHours();
+  const series = day => Array.from({ length: 24 }, (_, h) => {
+    const vals = ids.map(id => umfSaga.ids[id]?.[day]?.[h]).filter(v => v != null);
+    return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
+  });
+  const lastWeekDay = iso(now - 7 * 864e5), yesterday = iso(now - 864e5);
+  const sToday = series(today).map((v, h) => h < hourNow ? v : null);   // aðeins heilar klukkustundir
+  const sWeek = series(lastWeekDay), sYest = series(yesterday);
+  const all = [...sToday, ...sWeek, ...sYest].filter(v => v != null);
+  if (!all.length) return '';
+  const max = Math.max(10, ...all);
+  const W = 260, H = 92, L = 30, R = 6, T = 6, B = 16, x = h => L + h * (W - L - R) / 23, y = v => T + (H - T - B) * (1 - v / max);
+  const path = s => { let d = '', pen = false; s.forEach((v, h) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(h).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; }); return d; };
+  const wd = ms => WEEKDAYS[new Date(ms).getUTCDay()];
+  let svg = `<svg class="umf-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  for (const f of [0, 0.5, 1]) svg += `<line x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#e3e6ea"/><text x="${L - 3}" y="${y(max * f) + 3}" text-anchor="end">${thousands(Math.round(max * f))}</text>`;
+  for (const h of [0, 6, 12, 18, 23]) svg += `<text x="${x(h)}" y="${H - 3}" text-anchor="middle">${h === 23 ? '23' : pad(h)}</text>`;
+  svg += `<line x1="${x(hourNow)}" x2="${x(hourNow)}" y1="${T}" y2="${H - B}" stroke="#20262e" stroke-dasharray="2 2"/>`;
+  svg += `<path d="${path(sYest)}" fill="none" stroke="#b8bec7" stroke-width="1.5"/>`;
+  svg += `<path d="${path(sWeek)}" fill="none" stroke="#5b6fd1" stroke-width="2" stroke-dasharray="4 3"/>`;
+  svg += `<path d="${path(sToday)}" fill="none" stroke="#d9480f" stroke-width="2.6" stroke-linejoin="round"/></svg>`;
+  // Hvers má vænta næstu 3 klst., miðað við sama dag í síðustu viku
+  const next = sWeek.slice(hourNow, hourNow + 3).filter(v => v != null);
+  const hint = next.length ? `Fyrir viku kl. ${pad(hourNow)}–${pad(Math.min(24, hourNow + 3))}: ${thousands(Math.min(...next))}–${thousands(Math.max(...next))} bílar/klst.` : '';
+  return `<div class="umf-week"><small>Bílar á klst. · ${esc(teljari.nafn)}</small>${svg}` +
+    `<div class="umf-leg"><span style="color:#d9480f">━ Í dag</span><span style="color:#5b6fd1">╍ ${wd(now - 7 * 864e5)} fyrir viku</span><span style="color:#9aa1ab">━ Í gær</span></div>` +
+    (hint ? `<div class="umf-hint">${hint}</div>` : '') + '</div>';
 }
 
 // Kubbur fyrir veðurstöð Vegagerðarinnar: hiti, vindur (hviður), umferð og nánari upplýsingar.

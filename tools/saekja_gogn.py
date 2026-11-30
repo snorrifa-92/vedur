@@ -13,7 +13,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 UA = {"User-Agent": "vedur-kort/1.0 (opid hobbyverkefni; ein fyrirspurn a ~15 min)"}
 GEOMETRY_URL = ("https://gagnaveita.vegagerdin.is/geoserver/gis/ows?service=WFS&version=1.0.0"
@@ -184,6 +184,75 @@ def fetch_grid(out_dir):
           f"til {out['times'][-1] if out['times'] else '—'}")
 
 
+TALNINGAR_URL = ("https://gagnaveita.vegagerdin.is/geoserver/gis/ows?service=WFS&version=1.0.0&request=GetFeature"
+                 "&outputFormat=application/json&typeName=gis:umf_talningar_stefnugreint&CQL_FILTER=")
+SAGA_DAYS = 8   # dagurinn í dag + 7 dagar aftur (sami vikudagur í síðustu viku)
+
+
+def fetch_traffic_history(out_dir):
+    """Umferð á klukkustund fyrir hvern teljara (allar stefnur) síðustu 8 daga, úr 10 mín. talningum Vegagerðarinnar.
+    Til að hlífa Vegagerðinni er í hverri keyrslu aðeins sótt: síðustu ~2 klst., og í mesta lagi einn dagur sem vantar."""
+    path = os.path.join(out_dir, "umferd_saga.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            saga = json.load(f)
+    except Exception:  # noqa: BLE001
+        saga = {"ids": {}, "dagar": []}
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    keep = [(today - timedelta(days=i)).isoformat() for i in range(SAGA_DAYS)]
+
+    def fetch_range(start, end):
+        flt = f"DAGS > '{start:%Y-%m-%dT%H:%M:%SZ}' AND DAGS <= '{end:%Y-%m-%dT%H:%M:%SZ}'"
+        return fetch_json(TALNINGAR_URL + urllib.parse.quote(flt)).get("features", [])
+
+    def apply(rows, start, end):
+        # Klukkustundir á bilinu eru endurreiknaðar frá grunni (ekki lagt við), svo skörun tvítelur ekki.
+        buckets = {}
+        for r in rows:
+            p = r.get("properties", {})
+            if p.get("STAERDARFLOKKUR", "all") != "all" or p.get("UMFERD") is None:
+                continue
+            t = datetime.strptime(p["DAGS"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - timedelta(minutes=1)
+            buckets[(str(p["IDSTOD"]), t.date().isoformat(), t.hour)] = buckets.get((str(p["IDSTOD"]), t.date().isoformat(), t.hour), 0) + p["UMFERD"]
+        h = start
+        hours = []
+        while h < end:
+            hours.append((h.date().isoformat(), h.hour))
+            h += timedelta(hours=1)
+        for sid, days in saga["ids"].items():
+            for d, hr in hours:
+                if d in days:
+                    days[d][hr] = None
+        for (sid, d, hr), v in buckets.items():
+            saga["ids"].setdefault(sid, {}).setdefault(d, [None] * 24)[hr] = v
+
+    # 1) Einn dagur sem vantar (frá þeim elsta), sóttur í heilu lagi
+    missing = [d for d in reversed(keep[1:]) if d not in saga["dagar"]]
+    if missing:
+        d = datetime.fromisoformat(missing[0]).replace(tzinfo=timezone.utc)
+        print(f"Sæki umferðarsögu fyrir {missing[0]}…")
+        apply(fetch_range(d, d + timedelta(days=1)), d, d + timedelta(days=1))
+        saga["dagar"].append(missing[0])
+    # 2) Síðustu 2 klst. (heilar klukkustundir), svo dagurinn í dag fyllist jafnóðum.
+    #    Fyrsta keyrsla hvers dags sækir daginn frá miðnætti.
+    start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    if saga.get("idag") != today.isoformat():
+        start = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
+        saga["idag"] = today.isoformat()
+    apply(fetch_range(start, now), start, now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
+    # Dagurinn í dag telst ekki „heill“; gamlir dagar eru felldir burt
+    saga["dagar"] = [d for d in saga["dagar"] if d in keep and d != today.isoformat()]
+    for sid in list(saga["ids"]):
+        saga["ids"][sid] = {d: v for d, v in saga["ids"][sid].items() if d in keep}
+        if not saga["ids"][sid]:
+            del saga["ids"][sid]
+    saga["sott"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(saga, f, separators=(",", ":"))
+    print(f"  saga: {len(saga['ids'])} teljarar, heilir dagar: {len(saga['dagar'])}/{SAGA_DAYS - 1}")
+
+
 def fetch_traffic(out_dir, now, segs, names):
     """Umferðartalningar Vegagerðarinnar: bílar síðustu 15 mín., meðalhraði, í dag og síðustu 7 daga.
     Stefnur sama talningastaðar eru sameinaðar í einn punkt."""
@@ -197,7 +266,9 @@ def fetch_traffic(out_dir, now, segs, names):
         lon, lat = g["coordinates"][:2]
         # Stefnur sama staðar liggja nokkrum metrum hvor frá annarri: sameinað eftir nafni og ~300 m hnitaramma
         key = (p["NAFN"].strip(), round(lat * 300), round(lon * 150))
-        grp = groups.setdefault(key, {"nafn": p["NAFN"].strip(), "lat": round(lat, 5), "lon": round(lon, 5), "timi": None, "att": []})
+        grp = groups.setdefault(key, {"nafn": p["NAFN"].strip(), "lat": round(lat, 5), "lon": round(lon, 5), "timi": None, "att": [], "ids": []})
+        if p.get("IDSTOD") is not None and p["IDSTOD"] not in grp["ids"]:
+            grp["ids"].append(p["IDSTOD"])
         # Teljari sem hefur ekki sent gögn síðustu 2 klst. telst óvirkur: 15 mín. tölur hans eru ekki sýndar sem „núna“
         timi = p.get("DAGS_SIDUSTUGAGNA")
         try:
@@ -325,6 +396,10 @@ def main():
         fetch_traffic(out_dir, now, segs, names)
     except Exception as e:  # noqa: BLE001
         print(f"  Umferð mistókst: {e}")
+    try:
+        fetch_traffic_history(out_dir)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Umferðarsaga mistókst: {e}")
 
 
 if __name__ == "__main__":
