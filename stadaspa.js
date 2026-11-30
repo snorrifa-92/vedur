@@ -945,15 +945,26 @@ function vvChart(s) {
   const W = 260, L = 26, R = 6, x = t => L + (t - t0) * (W - L - R) / (t1 - t0);
   const dots = (pts, key, y, c) => pts.filter(p => p[key] != null).map(p => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p[key]).toFixed(1)}" r="${pts.length < 4 ? 3 : 1.4}" fill="${c}"/>`).join('');
   const pathOf = (pts, key, y) => { let d = '', pen = false; pts.forEach(p => { const v = p[key]; if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; }); return d; };
-  const axisDays = (H, B) => { let a = ''; for (let t = Math.ceil(t0 / 864e5) * 864e5; t <= t1; t += 864e5) a += `<line x1="${x(t)}" x2="${x(t)}" y1="4" y2="${H - B}" stroke="#e3e6ea"/><text x="${x(t) + 2}" y="${H - 3}">${WEEKDAYS[new Date(t).getUTCDay()]}</text>`; return a; };
+  // Dagaheiti við miðnætti; fyrsti (hluta)dagurinn fær líka heiti við upphaf kvarðans
+  const axisDays = (H, B) => {
+    let a = '';
+    const firstMid = Math.ceil(t0 / 864e5) * 864e5;
+    if (x(firstMid) - L > 22) a += `<text x="${L + 2}" y="${H - 3}">${WEEKDAYS[new Date(t0).getUTCDay()]}</text>`;
+    for (let t = firstMid; t <= t1; t += 864e5) a += `<line x1="${x(t)}" x2="${x(t)}" y1="4" y2="${H - B}" stroke="#e3e6ea"/><text x="${x(t) + 2}" y="${H - 3}">${WEEKDAYS[new Date(t).getUTCDay()]}</text>`;
+    return a;
+  };
+  // Svæðismerkingar efst: mælt (vinstra megin við núna) og spá (hægra megin)
+  const regions = () => `<text x="${x(now) - 3}" y="11" text-anchor="end" class="reg">◂ Mælt</text>` +
+    `<text x="${x(now) + 3}" y="11" class="reg">Spá ▸</text>`;
   // Hiti
   const temps = [...past.flatMap(p => [p.air, p.road]), ...fc.map(p => p.air)].filter(v => v != null);
   const lo = Math.min(-2, Math.floor(Math.min(...temps) - 1)), hi = Math.max(2, Math.ceil(Math.max(...temps) + 1));
-  const H1 = 84, B1 = 14, yT = v => 4 + (H1 - 4 - B1) * (hi - v) / (hi - lo);
+  const H1 = 90, B1 = 14, yT = v => 15 + (H1 - 15 - B1) * (hi - v) / (hi - lo);
   let svg = `<svg class="umf-chart" viewBox="0 0 ${W} ${H1}" width="${W}" height="${H1}">${axisDays(H1, B1)}`;
   for (const v of [lo, 0, hi]) svg += `<text x="${L - 3}" y="${yT(v) + 3}" text-anchor="end">${v}°</text>`;
   svg += `<line x1="${L}" x2="${W - R}" y1="${yT(0)}" y2="${yT(0)}" stroke="#1d5fae" stroke-width="1.2" stroke-dasharray="3 2"/>`;
   svg += `<line x1="${x(now)}" x2="${x(now)}" y1="4" y2="${H1 - B1}" stroke="#20262e" stroke-dasharray="2 2"/>`;
+  svg += regions();
   svg += `<path d="${pathOf(past, 'road', yT)}" fill="none" stroke="#7048e8" stroke-width="1.6"/>`;
   svg += `<path d="${pathOf(past, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2.2"/>`;
   svg += dots(past, 'road', yT, '#7048e8') + dots(past, 'air', yT, '#d0141e');
@@ -965,6 +976,7 @@ function vvChart(s) {
   let svg2 = `<svg class="umf-chart" viewBox="0 0 ${W} ${H2}" width="${W}" height="${H2}">${axisDays(H2, B2)}`;
   for (const v of [0, wmax]) svg2 += `<text x="${L - 3}" y="${yW(v) + 3}" text-anchor="end">${v}</text>`;
   svg2 += `<line x1="${x(now)}" x2="${x(now)}" y1="4" y2="${H2 - B2}" stroke="#20262e" stroke-dasharray="2 2"/>`;
+  svg2 += `<text x="${x(now)}" y="${H2 - 3}" text-anchor="middle" class="reg">Núna</text>`;
   svg2 += `<path d="${pathOf(past, 'gust', yW)}" fill="none" stroke="#8ccf9a" stroke-width="1.4" stroke-dasharray="1.5 2"/>`;
   svg2 += `<path d="${pathOf(past, 'wind', yW)}" fill="none" stroke="#16844a" stroke-width="2"/>`;
   svg2 += dots(past, 'wind', yW, '#16844a');
@@ -997,8 +1009,8 @@ function faerdHtml(p, st, full = true) {
   // Stöðvar með veðurmælingum fyrst
   st = [...st].sort((a, b) => (b.hiti != null || b.vindur != null) - (a.hiti != null || a.vindur != null));
   if (st.length) st.forEach((s, i) => { html += `<div class="faerd-st">${vvHtml(s)}${full && i === 0 && (s.hiti != null || s.vindur != null) ? vvChart(s) : ''}</div>`; });
-  if (!full && st.length) html += `<div class="umf-hint" style="font-weight:500">Smelltu á veginn til að sjá þróun hita og vinds.</div>`;
-  else html += `<div class="umf-off" style="margin-top:4px">Engin veðurstöð á þessum kafla.</div>`;
+  if (!st.length) html += `<div class="umf-off" style="margin-top:4px">Engin veðurstöð á þessum kafla.</div>`;
+  else if (!full) html += `<div class="umf-hint" style="font-weight:500">Smelltu á veginn til að sjá þróun hita og vinds.</div>`;
   return html;
 }
 
