@@ -246,7 +246,9 @@ def fetch_traffic_history(out_dir):
             saga["ids"].setdefault(sid, {}).setdefault(d, [None] * 24)[hr] = v
 
     # 1) Einn dagur sem vantar (frá þeim elsta), sóttur í heilu lagi
-    missing = [d for d in reversed(keep[1:]) if d not in saga["dagar"]]
+    # Grafið notar sama dag fyrir viku og gærdaginn, svo þeir eru sóttir fyrst
+    order = [keep[7], keep[1]] + [d for d in reversed(keep[2:7])]
+    missing = [d for d in order if d not in saga["dagar"]]
     if missing:
         d = datetime.fromisoformat(missing[0]).replace(tzinfo=timezone.utc)
         print(f"Sæki umferðarsögu fyrir {missing[0]}…")

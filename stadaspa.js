@@ -893,7 +893,9 @@ function umfChart(teljari) {
     return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
   });
   const lastWeekDay = iso(now - 7 * 864e5), yesterday = iso(now - 864e5);
-  const sToday = series(today).map((v, h) => h < hourNow ? v : null);   // aðeins heilar klukkustundir
+  // Aðeins fulltaldir klukkutímar: þeir sem voru liðnir þegar sagan var sótt
+  const sott = Date.parse(umfSaga.sott), lastFull = iso(sott) === today ? new Date(sott).getUTCHours() : hourNow;
+  const sToday = series(today).map((v, h) => h < Math.min(hourNow, lastFull) ? v : null);
   const sWeek = series(lastWeekDay), sYest = series(yesterday);
   const all = [...sToday, ...sWeek, ...sYest].filter(v => v != null);
   if (!all.length) return '';
@@ -906,8 +908,9 @@ function umfChart(teljari) {
   for (const h of [0, 6, 12, 18, 23]) svg += `<text x="${x(h)}" y="${H - 3}" text-anchor="middle">${h === 23 ? '23' : pad(h)}</text>`;
   svg += `<line x1="${x(hourNow)}" x2="${x(hourNow)}" y1="${T}" y2="${H - B}" stroke="#20262e" stroke-dasharray="2 2"/>`;
   svg += `<path d="${path(sYest)}" fill="none" stroke="#b8bec7" stroke-width="1.5"/>`;
-  svg += `<path d="${path(sWeek)}" fill="none" stroke="#5b6fd1" stroke-width="2" stroke-dasharray="4 3"/>`;
-  svg += `<path d="${path(sToday)}" fill="none" stroke="#d9480f" stroke-width="2.6" stroke-linejoin="round"/></svg>`;
+  // Í dag fyrst, síðan vikulínan ofan á (brotalína) svo báðar sjáist þar sem þær falla saman
+  svg += `<path d="${path(sToday)}" fill="none" stroke="#d9480f" stroke-width="2.6" stroke-linejoin="round"/>`;
+  svg += `<path d="${path(sWeek)}" fill="none" stroke="#3b4fc4" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
   // Hvers má vænta næstu 3 klst., miðað við sama dag í síðustu viku
   const next = sWeek.slice(hourNow, hourNow + 3).filter(v => v != null);
   const hint = next.length ? `Fyrir viku kl. ${pad(hourNow)}–${pad(Math.min(24, hourNow + 3))}: ${thousands(Math.min(...next))}–${thousands(Math.max(...next))} bílar/klst.` : '';
