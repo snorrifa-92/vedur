@@ -189,6 +189,85 @@ TALNINGAR_URL = ("https://gagnaveita.vegagerdin.is/geoserver/gis/ows?service=WFS
 SAGA_DAYS = 8   # dagurinn í dag + 7 dagar aftur (sami vikudagur í síðustu viku)
 
 
+# ---------- Tjaldsvæði úr OpenStreetMap (ODbL) ----------
+# Sótt einu sinni á dag. Borið saman við fyrri lista: ný svæði fá dagsetningu (merkt „Nýtt“ á síðunni)
+# og svæði sem hverfa úr OpenStreetMap eru skráð í „horfin“.
+OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"]
+CAMP_QUERY = '[out:json][timeout:60];nwr["tourism"="camp_site"](63.2,-24.7,66.7,-13.2);out center tags;'
+
+
+def fetch_campsites(out_dir, raw=None):
+    """raw: áður sótt svar (til prófunar); annars sótt frá OpenStreetMap."""
+    path = os.path.join(out_dir, "tjaldsvaedi.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+    except Exception:  # noqa: BLE001
+        old = None
+    now = datetime.now(timezone.utc)
+    if old and (now - datetime.strptime(old["sott"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() < 24 * 3600:
+        return
+    data = raw
+    if data is None:
+        print("Sæki tjaldsvæði (OpenStreetMap)…")
+    body = urllib.parse.urlencode({"data": CAMP_QUERY}).encode()
+    for url in (OVERPASS if data is None else []):   # þjónarnir eru stundum yfirhlaðnir; þá er reynt næsta, og annars á morgun
+        try:
+            req = urllib.request.Request(url, data=body, headers=UA)
+            with urllib.request.urlopen(req, timeout=90) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            break
+        except Exception as e:  # noqa: BLE001
+            print(f"  {url} svaraði ekki ({e})")
+    if not data:
+        print("  Tjaldsvæði ekki sótt núna; eldri listi heldur sér.")
+        return
+
+    def yes(v):
+        return None if v is None else v in ("yes", "designated", "customers", "wlan", "free")
+
+    sites = []
+    for el in data.get("elements", []):
+        t = el.get("tags", {})
+        lat = el.get("lat") or el.get("center", {}).get("lat")
+        lon = el.get("lon") or el.get("center", {}).get("lon")
+        if lat is None or lon is None:
+            continue
+        sites.append({
+            "id": f"{el['type'][0]}{el['id']}",
+            "nafn": t.get("name:is") or t.get("name") or t.get("name:en") or "Tjaldsvæði",
+            "lat": round(lat, 5), "lon": round(lon, 5),
+            "vefur": t.get("website") or t.get("contact:website") or t.get("url"),
+            "simi": t.get("phone") or t.get("contact:phone"),
+            "opid": t.get("opening_hours"),
+            "gjald": yes(t.get("fee")), "salerni": yes(t.get("toilets")), "sturtur": yes(t.get("shower")),
+            "vatn": yes(t.get("drinking_water")), "rafmagn": yes(t.get("power_supply")),
+            "hjolhysi": yes(t.get("caravans")), "tjold": yes(t.get("tents")), "net": yes(t.get("internet_access")),
+            "rekstur": t.get("operator"),
+        })
+    today = now.date().isoformat()
+    nytt = dict(old.get("nytt", {})) if old else {}
+    horfin = list(old.get("horfin", [])) if old else []
+    if old:
+        old_ids = {s["id"]: s for s in old["svaedi"]}
+        new_ids = {s["id"] for s in sites}
+        for s in sites:
+            if s["id"] not in old_ids:
+                nytt[s["id"]] = today
+        for k, s in old_ids.items():
+            if k not in new_ids:
+                horfin.append({"id": k, "nafn": s["nafn"], "dags": today})
+    cutoff = (now - timedelta(days=60)).date().isoformat()   # merkingar haldast í 60 daga
+    nytt = {k: d for k, d in nytt.items() if d >= cutoff}
+    horfin = [h for h in horfin if h["dags"] >= cutoff]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"sott": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "svaedi": sites, "nytt": nytt, "horfin": horfin},
+                  f, ensure_ascii=False, separators=(",", ":"))
+    print(f"  {len(sites)} tjaldsvæði" + (f", {sum(1 for d in nytt.values() if d == today)} ný, "
+          f"{sum(1 for h in horfin if h['dags'] == today)} horfin" if old else ""))
+
+
 _VI_BUILD = None
 
 
@@ -356,6 +435,10 @@ def main():
         fetch_grid(out_dir)
     except Exception as e:  # noqa: BLE001
         print(f"  Spánet mistókst: {e}")
+    try:
+        fetch_campsites(out_dir)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Tjaldsvæði mistókust: {e}")
 
     # Vörn: ef færð var sótt fyrir minna en 10 mín. er ekki sótt aftur, svo tíðar ræsingar
     # (t.d. utan frá) auki ekki álag á Vegagerðina.

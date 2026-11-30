@@ -37,7 +37,7 @@
   .tabs button svg { width: 22px; height: 22px; flex: none; }
   .tabs button:hover { background: rgba(255,255,255,.6); }
   .tabs button[aria-selected="true"] { background: var(--rain); color: #fff; box-shadow: 0 2px 6px rgba(47,127,193,.35); }
-  @media (max-width: 560px) { .tabs { gap: 4px; padding: 4px; } .tabs button { padding: 10px 6px; font-size: 15px; gap: 5px; } .tabs button svg { width: 18px; height: 18px; } }
+  @media (max-width: 560px) { .tabs { gap: 3px; padding: 4px; } .tabs button { padding: 10px 2px; font-size: 14.5px; gap: 4px; min-width: 0; } .tabs button svg { display: none; } }
 
   /* Kort */
   .kort-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
@@ -123,6 +123,40 @@
   .faerd-state { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; margin: 2px 0; }
   .faerd-state i { width: 22px; height: 6px; border-radius: 3px; display: inline-block; }
   .faerd-st { border-top: 1px solid #e3e6ea; margin-top: 6px; padding-top: 4px; }
+  /* Útilega */
+  .ut-box { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 8px 0 12px; }
+  .ut-label { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+  .ut-days { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .ut-day { display: flex; flex-direction: column; align-items: center; min-width: 56px; padding: 6px 8px; border-radius: 8px; border: 1px solid #cbd2da; background: #fff; }
+  .ut-day b { font-size: 14px; } .ut-day small { font-size: 11px; color: var(--muted); }
+  .ut-day.on { background: #2f9e44; border-color: #2f9e44; color: #fff; } .ut-day.on small { color: #e6f4ea; }
+  .ut-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 8px 24px; align-items: center; }
+  .ut-ctl { display: flex; align-items: center; gap: 8px; font-size: 13.5px; white-space: nowrap; min-width: 0; }
+  .ut-ctl select { flex: 1; min-width: 0; }
+  .ut-ctl input[type=range] { flex: 1; accent-color: #2f9e44; } .ut-ctl b { min-width: 52px; text-align: right; }
+  .ut-checks { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13.5px; }
+  .ut-h { margin: 14px 0 6px; font-size: 16px; } .ut-h small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .ut-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 16px; }
+  .ut-area { display: grid; grid-template-columns: 170px 1fr 30px; align-items: center; gap: 8px; border: 0; background: none; padding: 3px 4px; border-radius: 6px; text-align: left; font-size: 13px; }
+  .ut-area.on { background: #e6f4ea; } .ut-area i { height: 8px; border-radius: 4px; display: block; } .ut-area b { text-align: right; }
+  .ut-card { display: flex; gap: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+  .ut-rank { flex: none; width: 42px; height: 42px; border-radius: 50%; color: #fff; font-weight: 800; font-size: 16px; display: grid; place-items: center; }
+  .ut-body { flex: 1; min-width: 0; } .ut-name { font-weight: 700; font-size: 15px; } .ut-meta { font-size: 12.5px; color: var(--muted); }
+  .ut-daysrow { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 12.5px; }
+  .ut-dd.bad { color: #b4232c; }
+  @media (max-width: 560px) { .ut-area { grid-template-columns: 120px 1fr 28px; } .ut-day { min-width: 46px; padding: 5px; } }
+  /* Tjaldsvæði */
+  .camp-filter { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 4px; }
+  .camp-filter[hidden] { display: none; }
+  .camp-filter label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13.5px; }
+  .camp-filter .cf-row input { flex: 1; min-width: 80px; accent-color: #2f9e44; }
+  .camp-filter b { min-width: 52px; text-align: right; }
+  .tjald-new { background: #2f9e44; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+  .tjald-days { border-collapse: collapse; margin-top: 6px; font-size: 12.5px; width: 100%; }
+  .tjald-days th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; }
+  .tjald-days td, .tjald-days th { padding: 2px 6px 2px 0; }
+  .tjald-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .tjald-btn { border: 1px solid #cbd2da; border-radius: 6px; padding: 5px 10px; background: #fff; font: 600 13px system-ui, sans-serif; color: var(--text); text-decoration: none; cursor: pointer; }
   .umf-chart { display: block; margin-top: 2px; }
   .umf-chart text { font: 9.5px system-ui, sans-serif; fill: #6b7280; }
   .umf-chart text.reg { font-weight: 700; fill: #20262e; }
@@ -193,6 +227,8 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M6 15l4-5 4 3 6-7"/></svg>Spárit</button>
     <button role="tab" data-view="kort" aria-selected="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>Spákort</button>
+    <button role="tab" data-view="utilega" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L2 21h20L12 3z"/><path d="M12 11l-4 10M12 11l4 10"/></svg>Útilega</button>
   </nav>
 
   <section id="view-sparit">
@@ -273,6 +309,7 @@
         <div id="fieldList" class="field-list"></div>
         <h3>Sýna á korti</h3>
         <div id="layerList"></div>
+        <div id="campFilter" class="camp-filter" hidden></div>
       </div>
       <div id="infoSheet" class="info-sheet" hidden>
         <button id="infoSheetClose" class="info-close" aria-label="Loka">✕</button>
@@ -298,6 +335,36 @@
       kannaðu alltaf <a href="https://umferdin.is">umferdin.is</a> eða hringdu í 1777 áður en lagt er af stað. Vegaveður sýnir meðalvind (hviður) í m/s, mælt núna.</p>
     <p class="note">Heimildir: staðaspár <a href="https://www.vedur.is">Veðurstofu Íslands</a> · færð og vegaveður <a href="https://www.vegagerdin.is">Vegagerðin</a> (CC BY 4.0)
       · grunnkort © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> / <a href="https://openfreemap.org">OpenFreeMap</a>.</p>
+  </section>
+
+  <section id="view-utilega" hidden>
+    <div class="kort-head">
+      <h2>Útilega – hvar er best að tjalda?</h2>
+      <span id="utStatus" class="note" role="status">Sæki spá og tjaldsvæði…</span>
+    </div>
+    <p class="note">Veldu daga og skilyrði. Tjaldsvæðum er raðað eftir spánni yfir daginn (kl. 10–21): hita, vindi, úrkomu og sól.
+      Dagar merktir * eru meira en 4 daga fram í tímann og spáin þá óvissari.</p>
+    <div class="ut-box">
+      <div class="ut-label">Dagar</div>
+      <div id="utDays" class="ut-days"></div>
+      <div class="ut-grid">
+        <label class="ut-ctl">Lágmarkshiti <input type="range" id="utMinT" min="-2" max="20" step="1"><b id="utMinTv"></b></label>
+        <label class="ut-ctl">Hámarksvindur <input type="range" id="utMaxW" min="3" max="20" step="1"><b id="utMaxWv"></b></label>
+        <label class="ut-ctl">Rigning <select id="utRain"></select></label>
+        <label class="ut-ctl">Landshluti <select id="utArea"></select></label>
+        <div class="ut-checks">
+          <label><input type="checkbox" id="utSturtur"> Sturtur</label>
+          <label><input type="checkbox" id="utRafmagn"> Rafmagn</label>
+          <label><input type="checkbox" id="utFav"> Aðeins eftirlæti</label>
+        </div>
+      </div>
+    </div>
+    <h3 class="ut-h">Landshlutar <small>(smelltu til að sía)</small></h3>
+    <div id="utAreas" class="ut-areas"></div>
+    <h3 class="ut-h">Bestu tjaldsvæðin</h3>
+    <div id="utList"></div>
+    <p class="note">Tjaldsvæði: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, uppfært daglega. Spá: HARMONIE (DMI) og ECMWF í gegnum Open-Meteo,
+      ~15 km net – staðbundið skjól eða vindstrengir sjást ekki. Kannaðu alltaf opnunartíma tjaldsvæðis áður en lagt er af stað.</p>
   </section>
 
   <section id="view-kort" hidden>
@@ -331,6 +398,7 @@
 <!-- ?v=dev er skipt út fyrir útgáfunúmer þegar GitHub birtir síðuna, svo vafrar sæki alltaf nýjustu skrárnar. -->
 <script src="stations.js?v=dev"></script>
 <script src="stadaspa.js?v=dev"></script>
+<script src="utilega.js?v=dev"></script>
 <script src="kort.js?v=dev"></script>
 
 <script>

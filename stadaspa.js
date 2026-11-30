@@ -32,7 +32,7 @@ const LAYERS_KEY = 'vedur.kort.log', VIEW_KEY = 'vedur.kort.sjonarhorn';
 const LAYER_DEFS = [
   ['spa', 'Veðurspá á stöðvum', true], ['ornefni', 'Örnefni', true], ['vegir', 'Vegir', true],
   ['landslag', 'Landslag', true], ['faerd', 'Færð og vegaveður', false],
-  ['umferd', 'Umferð (núna)', false], ['nordurljos', 'Norðurljósaspá', false],
+  ['umferd', 'Umferð (núna)', false], ['tjald', 'Tjaldsvæði', false], ['nordurljos', 'Norðurljósaspá', false],
 ];
 // Litaðir veðurfletir úr spáneti (data/net.json). Aðeins einn í einu.
 const FIELDS = [['', 'Enginn'], ['vindur', 'Vindur'], ['urkoma', 'Úrkoma'], ['hiti', 'Hiti'], ['sky', 'Skýjahula']];
@@ -315,6 +315,7 @@ function show(i) {
   renderMarkers();
   renderField();
   if (layers.nordurljos) renderAurora();
+  if (layers.tjald && map?.getSource('tjald')) map.getSource('tjald').setData(campCollection());
 }
 function buildTicks() {
   const ticks = $('stadTicks');
@@ -409,7 +410,7 @@ async function initMap() {
   map.on('moveend', () => { declutter(); lazyLoad(); });
   // Smellur á tóman stað lokar upplýsingaspjaldinu (á litlum skjá)
   map.on('click', e => {
-    const ids = ['vv-hit', 'umf-hit', 'faerd-hit'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+    const ids = ['vv-hit', 'umf-hit', 'faerd-hit', 'tjald'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
     if (!ids.length || !map.queryRenderedFeatures(e.point, { layers: ids }).length) hideSheet();
   });
 }
@@ -444,6 +445,7 @@ function applyLayers() {
   }
   $('faerdLegend').hidden = !layers.faerd;
   $('umfLegend').hidden = !layers.umferd;
+  renderCamps();
   if (map.getLayer('umf-line')) map.setPaintProperty('umf-line', 'line-offset', layers.faerd ? ['interpolate', ['linear'], ['zoom'], 5, 2, 11, 5] : 0);
   declutter();
   updateStatus();
@@ -1001,6 +1003,202 @@ function vvChart(s) {
     (hints.length ? `<div class="umf-hint">${hints.join('<br>')}</div>` : '') + '</div>';
 }
 
+// ---------- Tjaldsvæði (OpenStreetMap) ----------
+// Lag á kortinu: tjaldtákn, kubbur með aðstöðu og veðri á völdum tíma, og sía eftir hita, vindi og úrkomu.
+const FAV_KEY = 'vedur.tjald.eftirlaeti', CAMP_FILTER_KEY = 'vedur.tjald.skilyrdi';
+let camps = null, campsLoading = null, campInfo = null;
+let campFilter = { minT: 5, maxW: 10, thurrt: false, adeinsFav: false, virkt: false };
+try { Object.assign(campFilter, JSON.parse(localStorage.getItem(CAMP_FILTER_KEY)) || {}); } catch {}
+const favs = new Set((() => { try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; } catch { return []; } })());
+const saveFavs = () => { try { localStorage.setItem(FAV_KEY, JSON.stringify([...favs])); } catch {} };
+const AREA_NAME = Object.fromEntries(AREAS);
+
+async function ensureCamps() {
+  if (camps) return camps;
+  if (!campsLoading) campsLoading = getData('tjaldsvaedi.json').then(d => {
+    campInfo = d;
+    // Landshluti: spásvæði næstu stöðvar Veðurstofunnar
+    camps = d.svaedi.map(c => {
+      let best = null, bd = Infinity;
+      for (const s of STATIONS) { const dd = (s.lat - c.lat) ** 2 + ((s.lon - c.lon) * 0.43) ** 2; if (dd < bd) { bd = dd; best = s; } }
+      const nafn = c.nafn === 'Tjaldsvæði' && best ? `Tjaldsvæði við ${best.name}` : c.nafn;
+      return { ...c, nafn, area: best?.area, landshluti: AREA_NAME[best?.area] || '', nytt: !!d.nytt?.[c.id] };
+    });
+    return camps;
+  }).catch(() => null).finally(() => { campsLoading = null; });
+  return campsLoading;
+}
+// Veður á tjaldsvæði á tilteknum tíma, úr spánetinu (næsti rammi innan 3 klst.)
+function campWeather(c, t) {
+  if (!grid) return null;
+  let gi = -1, best = Infinity;
+  grid.timeMs.forEach((gt, i) => { const d = Math.abs(gt - t); if (d < best) { best = d; gi = i; } });
+  if (gi < 0 || best > 3.1 * HOUR) return null;
+  return { t: grid.timeMs[gi], hiti: gridValueAt('hiti', gi, c.lat, c.lon), vindur: gridValueAt('vindur', gi, c.lat, c.lon),
+    urkoma: gridValueAt('urkoma', gi, c.lat, c.lon), sky: gridValueAt('sky', gi, c.lat, c.lon) };
+}
+const meetsFilter = w => w && w.hiti != null && w.vindur != null && w.hiti >= campFilter.minT && w.vindur <= campFilter.maxW && (!campFilter.thurrt || (w.urkoma ?? 0) < 0.2);
+
+function tentImage(fill, stroke) {
+  const c = document.createElement('canvas'); c.width = c.height = 28;
+  const x = c.getContext('2d');
+  x.beginPath(); x.moveTo(14, 3); x.lineTo(26, 23); x.lineTo(2, 23); x.closePath();
+  x.fillStyle = fill; x.strokeStyle = stroke; x.lineWidth = 2; x.fill(); x.stroke();
+  x.beginPath(); x.moveTo(14, 11); x.lineTo(18, 23); x.lineTo(10, 23); x.closePath(); x.fillStyle = '#fff'; x.fill();
+  return x.getImageData(0, 0, 28, 28);
+}
+function campCollection() {
+  const t = times[idx] ?? Date.now();
+  return { type: 'FeatureCollection', features: (camps || []).filter(c => !campFilter.adeinsFav || favs.has(c.id)).map(c => {
+    const w = campWeather(c, t);
+    const ok = !campFilter.virkt || meetsFilter(w);
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
+      properties: { id: c.id, nafn: c.nafn, ok, fav: favs.has(c.id), img: favs.has(c.id) ? 'tjald-fav' : ok ? 'tjald-ok' : 'tjald-no', rod: favs.has(c.id) ? 0 : ok ? 1 : 2 } };
+  }) };
+}
+async function renderCamps() {
+  if (!mapReady) return;
+  const on = layers.tjald;
+  $('campFilter').hidden = !on;
+  if (!on) { for (const id of ['tjald']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none'); return; }
+  await Promise.all([ensureCamps(), ensureGrid()]);
+  if (!camps) { $('stadStatus').textContent = 'Tjaldsvæðalisti er ekki tiltækur í augnablikinu.'; return; }
+  const data = campCollection();
+  if (map.getSource('tjald')) { map.getSource('tjald').setData(data); map.setLayoutProperty('tjald', 'visibility', 'visible'); return; }
+  map.addImage('tjald-ok', tentImage('#2f9e44', '#1b5e2a'));
+  map.addImage('tjald-no', tentImage('#c3c8cf', '#868e96'));
+  map.addImage('tjald-fav', tentImage('#f59f00', '#a35f00'));
+  map.addSource('tjald', { type: 'geojson', data, attribution: 'Tjaldsvæði: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  map.addLayer({ id: 'tjald', type: 'symbol', source: 'tjald', layout: {
+    'icon-image': ['get', 'img'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 9, 0.9],
+    'icon-allow-overlap': true, 'symbol-sort-key': ['get', 'rod'],
+    'text-field': ['step', ['zoom'], '', 8.5, ['get', 'nafn']], 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top',
+    'text-font': ['Noto Sans Regular'], 'text-optional': true },
+    paint: { 'icon-opacity': ['case', ['get', 'ok'], 1, 0.55], 'text-color': '#1b5e2a', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+  const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14, className: 'vv-pop tjald-pop', maxWidth: '280px' });
+  const showCamp = (e, full) => {
+    const c = camps.find(x => x.id === e.features[0].properties.id);
+    if (c) showInfo(pop, [c.lon, c.lat], campHtml(c, full), full);
+  };
+  map.on('mousemove', 'tjald', e => { map.getCanvas().style.cursor = 'pointer'; if (!useSheet() && $('infoSheet').hidden) showCamp(e, false); });
+  map.on('mouseleave', 'tjald', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
+  map.on('click', 'tjald', e => showCamp(e, true));
+}
+const FAC = [['salerni', 'Salerni'], ['sturtur', 'Sturtur'], ['vatn', 'Drykkjarvatn'], ['rafmagn', 'Rafmagn'], ['hjolhysi', 'Hjólhýsi/húsbílar'], ['tjold', 'Tjöld'], ['net', 'Netsamband']];
+function campHtml(c, full) {
+  const t = times[idx] ?? Date.now();
+  const w = campWeather(c, t);
+  let html = `<div class="vv-meta" style="border:0;margin:0;padding:0"><strong>${esc(c.nafn)}</strong>${c.nytt ? ' <span class="tjald-new">Nýtt</span>' : ''}` +
+    `${favs.has(c.id) ? ' <span title="Eftirlæti">★</span>' : ''}<br>${esc(c.landshluti)}</div>`;
+  if (w) {
+    const d = new Date(w.t);
+    html += `<div class="vv-row" style="margin-top:4px"><span class="vv-t${w.hiti < 0 ? ' neg' : ''}">${fmt(w.hiti)}°</span>` +
+      `<span class="vv-w">${fmt(w.vindur)} <small>m/s</small></span><small style="font-size:12px;font-weight:600">` +
+      `${w.urkoma >= 0.1 ? fmt(w.urkoma, 1) + ' mm/klst' : 'þurrt'} · ${w.sky < 30 ? 'léttskýjað' : w.sky < 70 ? 'skýjað' : 'alskýjað'}</small></div>` +
+      `<div class="vv-meta" style="border:0;margin:0;padding:0">Spá ${WEEKDAYS[d.getUTCDay()].toLowerCase()}. kl. ${pad(d.getUTCHours())}</div>`;
+    if (campFilter.virkt) html += `<div class="umf-dir">${meetsFilter(w) ? '✅ Uppfyllir skilyrðin' : '✖ Uppfyllir ekki skilyrðin'}</div>`;
+  }
+  const fac = FAC.filter(([k]) => c[k] === true).map(([, n]) => n);
+  if (fac.length) html += `<div class="umf-dir">${fac.join(' · ')}</div>`;
+  if (!full) return html + `<div class="umf-hint" style="font-weight:500">Smelltu til að sjá nánar og næstu daga.</div>`;
+  if (c.opid) html += `<div class="umf-dir">Opið: ${esc(c.opid)}</div>`;
+  if (c.gjald === false) html += `<div class="umf-dir">Ókeypis</div>`;
+  if (c.rekstur) html += `<div class="umf-dir">Rekstraraðili: ${esc(c.rekstur)}</div>`;
+  if (c.simi) html += `<div class="umf-dir">Sími: <a href="tel:${esc(c.simi.replace(/\s/g, ''))}">${esc(c.simi)}</a></div>`;
+  html += campDays(c);
+  html += `<div class="tjald-btns">` +
+    (c.vefur && /^https?:\/\//.test(c.vefur) ? `<a class="tjald-btn" href="${esc(c.vefur)}" target="_blank" rel="noopener">Vefur ↗</a>` : '') +
+    `<button class="tjald-btn" data-fav="${esc(c.id)}">${favs.has(c.id) ? '★ Í eftirlæti' : '☆ Eftirlæti'}</button>` +
+    `<button class="tjald-btn" data-sparit="${esc(c.id)}">Spárit</button></div>` +
+    `<div class="vv-meta">Upplýsingar: OpenStreetMap · veður: spánet (HARMONIE/ECMWF)</div>`;
+  return html;
+}
+// Yfirlit næstu daga á tjaldsvæði (dagtími kl. 10–21)
+function campDays(c) {
+  const days = campDaySummary(c, 5);
+  if (!days.length) return '';
+  return `<table class="tjald-days"><tr><th></th><th>Hiti</th><th>Vindur</th><th>Úrkoma</th></tr>` + days.map(d =>
+    `<tr><td>${WEEKDAYS[new Date(d.day).getUTCDay()]}</td><td>${fmt(d.tMin)}–${fmt(d.tMax)}°</td><td>${fmt(d.wMax)} m/s</td><td>${fmt(d.pSum, 1)} mm</td></tr>`).join('') + '</table>';
+}
+// Samantekt eftir dögum (dagtími kl. 10–21) – notað bæði í kubbnum og í „Útilega“-flipanum
+function campDaySummary(c, nDays, dayList) {
+  if (!grid) return [];
+  const byDay = new Map();
+  grid.timeMs.forEach((t, gi) => {
+    const h = new Date(t).getUTCHours();
+    if (h < 10 || h > 21 || t < Date.now() - 6 * HOUR) return;
+    const day = Math.floor(t / 864e5) * 864e5;
+    if (dayList && !dayList.includes(day)) return;
+    const v = { t: gridValueAt('hiti', gi, c.lat, c.lon), w: gridValueAt('vindur', gi, c.lat, c.lon),
+      p: gridValueAt('urkoma', gi, c.lat, c.lon), s: gridValueAt('sky', gi, c.lat, c.lon) };
+    if (v.t == null) return;
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(v);
+  });
+  return [...byDay.entries()].sort((a, b) => a[0] - b[0]).slice(0, nDays || 99).map(([day, vs]) => {
+    const avg = k => vs.reduce((s, v) => s + (v[k] ?? 0), 0) / vs.length;
+    return { day, n: vs.length, tMin: Math.min(...vs.map(v => v.t)), tMax: Math.max(...vs.map(v => v.t)), tMean: avg('t'),
+      wMax: Math.max(...vs.map(v => v.w ?? 0)), wMean: avg('w'), pSum: avg('p') * 12, sky: avg('s') };
+  });
+}
+// Hnappar í tjaldspjaldinu (eftirlæti, spárit)
+document.addEventListener('click', e => {
+  const fb = e.target.closest?.('[data-fav]');
+  if (fb) {
+    const id = fb.dataset.fav;
+    if (favs.has(id)) favs.delete(id); else favs.add(id);
+    saveFavs();
+    const c = camps?.find(x => x.id === id);
+    if (c && !$('infoSheet').hidden) $('infoSheetBody').innerHTML = campHtml(c, true);
+    renderCamps();
+    window.dispatchEvent(new Event('tjald-favs'));
+  }
+  const sb = e.target.closest?.('[data-sparit]');
+  if (sb) {
+    const c = camps?.find(x => x.id === sb.dataset.sparit);
+    if (c) window.openSparitStation?.({ id: 'tjald-' + c.id, name: c.nafn, lat: c.lat, lon: c.lon });
+  }
+});
+function buildCampFilter() {
+  const box = $('campFilter');
+  box.innerHTML = `<h3>Tjaldsvæði – skilyrði</h3>
+    <label><input type="checkbox" data-cf="virkt"> Sýna hvar skilyrði eru uppfyllt</label>
+    <label class="cf-row">Lágmarkshiti <input type="range" min="-5" max="20" step="1" data-cf="minT"><b data-cfv="minT"></b></label>
+    <label class="cf-row">Hámarksvindur <input type="range" min="3" max="20" step="1" data-cf="maxW"><b data-cfv="maxW"></b></label>
+    <label><input type="checkbox" data-cf="thurrt"> Þurrt</label>
+    <label><input type="checkbox" data-cf="adeinsFav"> Aðeins eftirlæti</label>`;
+  const sync = () => {
+    box.querySelectorAll('[data-cf]').forEach(i => { if (i.type === 'checkbox') i.checked = !!campFilter[i.dataset.cf]; else i.value = campFilter[i.dataset.cf]; });
+    box.querySelector('[data-cfv="minT"]').textContent = `${campFilter.minT}°`;
+    box.querySelector('[data-cfv="maxW"]').textContent = `${campFilter.maxW} m/s`;
+  };
+  box.addEventListener('input', e => {
+    const k = e.target.dataset.cf;
+    if (!k) return;
+    campFilter[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
+    try { localStorage.setItem(CAMP_FILTER_KEY, JSON.stringify(campFilter)); } catch {}
+    sync();
+    renderCamps();
+  });
+  sync();
+}
+// Fyrir „Útilega“-flipann: sýna tjaldsvæði á kortinu á tilteknum tíma
+window.vedurApp = {
+  ensureCamps, ensureGrid, getGrid: () => grid, getCamps: () => camps, campDaySummary, favs, saveFavs, AREAS,
+  focusCamp: async (id, t) => {
+    window.setView?.('stadaspa');
+    if (!layers.tjald) { layers.tjald = true; try { localStorage.setItem(LAYERS_KEY, JSON.stringify(layers)); } catch {} const cb = document.querySelector('#layerList input[data-layer="tjald"]'); if (cb) cb.checked = true; }
+    for (let i = 0; i < 50 && !mapReady; i++) await new Promise(r => setTimeout(r, 200));
+    if (t && times.length) show(nearestIndex((t - times[0]) / HOUR));
+    await renderCamps();
+    const c = camps?.find(x => x.id === id);
+    if (!c) return;
+    map.flyTo({ center: [c.lon, c.lat], zoom: 9 });
+    $('infoSheetBody').innerHTML = campHtml(c, true);
+    $('infoSheet').hidden = false;
+  },
+};
+
 // Kubbur fyrir vegkafla: færð og veður á veðurstöðvum kaflans.
 function faerdHtml(p, st, full = true) {
   const color = (FAERD.find(([k]) => k === p.astand) || [, , '#ced4da'])[2];
@@ -1151,6 +1349,7 @@ document.addEventListener('keydown', e => {
 });
 new ResizeObserver(() => { if (!$('view-stadaspa').hidden) { buildTicks(); map?.resize(); declutter(); } }).observe($('stadMap'));
 buildControls();
+buildCampFilter();
 $('infoSheetClose').onclick = hideSheet;
 
 window.viewHooks = window.viewHooks || {};

@@ -30,7 +30,7 @@ jobs:
       - name: Afrita síðuna
         run: |
           mkdir -p _site/data
-          cp index.html kort.js stadaspa.js stations.js README.md _site/
+          cp index.html kort.js stadaspa.js stations.js utilega.js README.md _site/
           # Útgáfunúmer á skrám svo vafrar noti ekki gamalt afrit eftir uppfærslu
           sed -i "s/?v=dev/?v=${GITHUB_SHA::7}/g" _site/index.html
 
@@ -46,6 +46,7 @@ jobs:
             _site/data/umferd.json
             _site/data/umferd_saga.json
             _site/data/vegavedur_saga.json
+            _site/data/tjaldsvaedi.json
           key: gogn-${{ github.run_id }}
           restore-keys: gogn-
 
