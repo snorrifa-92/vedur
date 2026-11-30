@@ -102,6 +102,12 @@
   .umf-chips i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
   .umf-dir { font-size: 12.5px; margin-top: 2px; } .umf-dir span { font-weight: 700; }
   .umf-off { font-size: 12.5px; color: var(--muted); margin: 2px 0; }
+  /* Upplýsingaspjald neðst á kortinu (litlir skjáir): alltaf sýnilegt, hægt að skruna og loka */
+  .info-sheet { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6; background: #fff; border: 1.5px solid #20262e; border-radius: 10px;
+    box-shadow: 0 4px 18px rgba(0,0,0,.25); padding: 8px 12px 10px; max-height: 62%; overflow-y: auto; font: 13px system-ui, sans-serif; line-height: 1.45; }
+  .info-sheet[hidden] { display: none; }
+  .info-close { position: sticky; top: 0; float: right; margin: -2px -4px 0 8px; border: 0; background: #e8edf2; border-radius: 50%; width: 30px; height: 30px; padding: 0; font-size: 15px; line-height: 30px; }
+  .info-sheet .umf-chart { max-width: 100%; height: auto; }
   .umf-chart { display: block; margin-top: 2px; }
   .umf-chart text { font: 9.5px system-ui, sans-serif; fill: #6b7280; }
   .umf-leg { display: flex; gap: 10px; font-size: 11px; font-weight: 600; flex-wrap: wrap; }
@@ -248,6 +254,10 @@
         <div id="fieldList" class="field-list"></div>
         <h3>Sýna á korti</h3>
         <div id="layerList"></div>
+      </div>
+      <div id="infoSheet" class="info-sheet" hidden>
+        <button id="infoSheetClose" class="info-close" aria-label="Loka">✕</button>
+        <div id="infoSheetBody"></div>
       </div>
       <details id="faerdLegend" class="faerd-legend" hidden><summary>Færð</summary><div class="lg"></div></details>
       <div class="map-br">

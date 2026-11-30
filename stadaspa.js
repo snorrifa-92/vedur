@@ -406,6 +406,11 @@ async function initMap() {
   let frame = 0;
   map.on('move', () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(declutter); });
   map.on('moveend', () => { declutter(); lazyLoad(); });
+  // Smellur á tóman stað lokar upplýsingaspjaldinu (á litlum skjá)
+  map.on('click', e => {
+    const ids = ['vv-hit', 'umf-hit'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+    if (!ids.length || !map.queryRenderedFeatures(e.point, { layers: ids }).length) hideSheet();
+  });
 }
 
 // Kveikir/slekkur á lögum. Örnefni og vegir eru lög úr grunnkortinu (OpenStreetMap).
@@ -424,11 +429,13 @@ function applyLayers() {
   else {
     for (const id of ['vv-dot', 'vv-hit']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
     document.querySelectorAll('.vv-pop').forEach(n => n.remove());
+    hideSheet();
   }
   if (layers.umferd) ensureUmferd();
   else {
     for (const id of UMF_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
     document.querySelectorAll('.umf-pop').forEach(n => n.remove());
+    hideSheet();
   }
   $('faerdLegend').hidden = !layers.faerd;
   $('umfLegend').hidden = !layers.umferd;
@@ -535,11 +542,8 @@ async function ensureVegavedur() {
       map.addLayer({ id: 'vv-hit', type: 'circle', source: 'vegavedur', paint: { 'circle-radius': 13, 'circle-opacity': 0 } });
       // Kubbur með gildum birtist þegar músin fer yfir punkt (eða við snertingu í síma).
       const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'vv-pop', maxWidth: '260px' });
-      const showPop = e => {
-        const f = e.features[0];
-        pop.setLngLat(f.geometry.coordinates).setHTML(vvHtml(f.properties)).addTo(map);
-      };
-      map.on('mousemove', 'vv-hit', e => { map.getCanvas().style.cursor = 'pointer'; showPop(e); });
+      const showPop = e => { const f = e.features[0]; showInfo(pop, f.geometry.coordinates, vvHtml(f.properties)); };
+      map.on('mousemove', 'vv-hit', e => { map.getCanvas().style.cursor = 'pointer'; if (!useSheet()) showPop(e); });
       map.on('mouseleave', 'vv-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
       map.on('click', e => {
         const f = map.getLayer('vv-hit') && map.getLayoutProperty('vv-hit', 'visibility') !== 'none'
@@ -761,6 +765,20 @@ async function renderAurora() {
   badge.hidden = false;
 }
 
+// ---------- Birting upplýsinga: fljótandi kubbur eða spjald neðst á litlum skjá ----------
+const useSheet = () => { const c = map?.getContainer(); return !!c && (c.clientWidth < 640 || c.clientHeight < 480); };
+function showInfo(pop, lngLat, html) {
+  if (useSheet()) {
+    pop.remove();
+    $('infoSheetBody').innerHTML = html;
+    $('infoSheet').hidden = false;
+  } else {
+    $('infoSheet').hidden = true;
+    pop.setLngLat(lngLat).setHTML(html).addTo(map);
+  }
+}
+function hideSheet() { $('infoSheet').hidden = true; }
+
 // ---------- Umferð (talningar Vegagerðarinnar, litaðir vegkaflar) ----------
 let umfLoading = null, umfAt = 0, umfSaga = null;
 const UMF_LAYERS = ['umf-line', 'umf-hit'];
@@ -791,8 +809,8 @@ async function ensureUmferd() {
       } }, firstSymbol);
       map.addLayer({ id: 'umf-hit', type: 'line', source: 'umferd', paint: { 'line-width': 16, 'line-opacity': 0 } });
       const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'vv-pop umf-pop', maxWidth: '290px' });
-      const showPop = e => { pop.setLngLat(e.lngLat).setHTML(umfHtml(e.features[0].properties)).addTo(map); };
-      map.on('mousemove', 'umf-hit', e => { map.getCanvas().style.cursor = 'pointer'; showPop(e); });
+      const showPop = e => showInfo(pop, e.lngLat, umfHtml(e.features[0].properties));
+      map.on('mousemove', 'umf-hit', e => { map.getCanvas().style.cursor = 'pointer'; if (!useSheet()) showPop(e); });
       map.on('mouseleave', 'umf-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
       map.on('click', e => {
         const f = map.getLayer('umf-hit') && map.getLayoutProperty('umf-hit', 'visibility') !== 'none'
@@ -815,19 +833,21 @@ function umfHtml(p) {
   try { teljarar = JSON.parse(p.teljarar); } catch {}
   let html = `<div class="vv-meta" style="border:0;margin:0;padding:0"><strong>${esc(p.vegur)}</strong></div>`;
   const active = teljarar.filter(t => t.klst != null).sort((a, b) => b.klst - a.klst);
+  const main = active[0] || teljarar[0];
   if (!active.length) html += `<div class="umf-off">Teljarinn á þessum kafla hefur ekki sent gögn nýlega.</div>`;
-  for (const t of active) {
-    html += `<div class="vv-row" style="margin-top:4px">${thousands(t.klst)} <small style="font-size:12.5px;font-weight:600">bílar/klst · ${esc(t.nafn)}</small></div>`;
-    for (const a of t.att || []) {
-      if (!a.virkur) continue;
-      const parts = [`${a.m15 ?? '—'} á 15 mín.`];
-      if (a.hradi != null) parts.push(`${a.hradi} km/klst`);
-      if (a.idag != null) parts.push(`${thousands(a.idag)} í dag`);
-      html += `<div class="umf-dir"><span>${esc(a.stefna || '')}</span> ${parts.join(' · ')}</div>`;
-    }
+  else {
+    // Fjölfarnasti teljarinn í smáatriðum, í þéttu formi
+    const att = (main.att || []).filter(a => a.virkur);
+    const dirs = att.map(a => `${esc((a.stefna || '').replace(/^Til /, ''))} ${a.m15 ?? '—'}`).join(' · ');
+    const speeds = att.map(a => a.hradi).filter(v => v != null);
+    const today = att.map(a => a.idag).filter(v => v != null);
+    html += `<div class="vv-row" style="margin-top:3px">${thousands(main.klst)} <small style="font-size:12.5px;font-weight:600">bílar/klst · ${esc(main.nafn)}</small></div>`;
+    html += `<div class="umf-dir">${dirs} á 15 mín.${speeds.length ? ` · ${Math.round(speeds.reduce((x, y) => x + y, 0) / speeds.length)} km/klst` : ''}` +
+      `${today.length ? ` · ${thousands(today.reduce((x, y) => x + y, 0))} í dag` : ''}</div>`;
+    // Aðrir teljarar á sama kafla: ein lína
+    if (active.length > 1) html += `<div class="umf-dir">Einnig: ${active.slice(1).map(t => `${esc(t.nafn)} <b>${thousands(t.klst)}</b>`).join(' · ')} bílar/klst</div>`;
   }
   // Línugraf: umferð á klst. í dag, í gær og sama vikudag fyrir viku (sem bendir til þess sem búast má við næstu klst.)
-  const main = active[0] || teljarar[0];
   if (main) html += umfChart(main);
   const t = Date.parse(main?.timi);
   if (Number.isFinite(t)) html += `<div class="vv-meta">Talið til ${pad(new Date(t).getUTCHours())}:${pad(new Date(t).getUTCMinutes())} · Vegagerðin</div>`;
@@ -973,6 +993,7 @@ document.addEventListener('keydown', e => {
 });
 new ResizeObserver(() => { if (!$('view-stadaspa').hidden) { buildTicks(); map?.resize(); declutter(); } }).observe($('stadMap'));
 buildControls();
+$('infoSheetClose').onclick = hideSheet;
 
 window.viewHooks = window.viewHooks || {};
 window.viewHooks.stadaspa = () => {
