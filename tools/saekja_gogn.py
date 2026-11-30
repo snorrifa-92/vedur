@@ -189,6 +189,24 @@ TALNINGAR_URL = ("https://gagnaveita.vegagerdin.is/geoserver/gis/ows?service=WFS
 SAGA_DAYS = 8   # dagurinn í dag + 7 dagar aftur (sami vikudagur í síðustu viku)
 
 
+_VI_BUILD = None
+
+
+def vi_build_id():
+    """Build-auðkenni nýja vefs Veðurstofunnar, sem þarf til að sækja gögn stöðvasíðna sem JSON."""
+    global _VI_BUILD
+    if _VI_BUILD is None:
+        req = urllib.request.Request("https://www.vedur.is/vedur/athuganir/", headers=UA)
+        with urllib.request.urlopen(req, timeout=60) as r:
+            html = r.read().decode("utf-8", "replace")
+        import re
+        m = re.search(r'"buildId":"([^"]+)"', html)
+        if not m:
+            raise RuntimeError("fann ekki buildId á vedur.is")
+        _VI_BUILD = m.group(1)
+    return _VI_BUILD
+
+
 def fetch_traffic_history(out_dir):
     """Umferð á klukkustund fyrir hvern teljara (allar stefnur) síðustu 8 daga, úr 10 mín. talningum Vegagerðarinnar.
     Til að hlífa Vegagerðinni er í hverri keyrslu aðeins sótt: síðustu ~2 klst., og í mesta lagi einn dagur sem vantar."""
@@ -385,6 +403,7 @@ def main():
             "veghiti": r1(s.get("Veghiti")), "raki": r1(s.get("Raki")),
             "umf10": s.get("Umf10Min"), "umfSum": s.get("UmfSum"),   # bílar síðustu 10 mín. / það sem af er degi
             "butar": [str(int(s[k])) for k in ("IdButur1", "IdButur2") if s.get(k)],
+            "vi": s.get("Nr_Vedurstofa"),
         })
     with open(os.path.join(out_dir, "vegavedur.json"), "w", encoding="utf-8") as f:
         json.dump({"sott": now, "stodvar": stations}, f, ensure_ascii=False, separators=(",", ":"))
@@ -407,6 +426,29 @@ def main():
                 continue
             hour = t.strftime("%Y-%m-%dT%H")   # íslenskur tími = UTC
             vsaga["st"].setdefault(str(st["nr"]), {})[hour] = [st["hiti"], st["veghiti"], st["vindur"], st["hvida"]]
+        # Fyrri dagar: Vegagerðin geymir ekki eldri mælingar, en Veðurstofan birtir klukkutímamælingar síðustu
+        # 4 daga fyrir stöðvar í sínu kerfi. Sótt einu sinni fyrir hverja stöð (um 30 í keyrslu, svo álagið dreifist).
+        done = set(vsaga.get("vi_sott", []))
+        todo = [st for st in stations if st.get("vi") and str(st["nr"]) not in done][:30]
+        if todo:
+            build = vi_build_id()
+            for st in todo:
+                try:
+                    data = fetch_json(f"https://www.vedur.is/_next/data/{build}/is/vedur/athuganir/{st['vi']}.json?stationId={st['vi']}", tries=1)
+                    hc = data.get("pageProps", {}).get("highchartData", {})
+                    rec = vsaga["st"].setdefault(str(st["nr"]), {})
+                    for p in hc.get("previousDays", []) + hc.get("today", []):
+                        hour = str(p.get("time", ""))[:13]
+                        if len(hour) == 13 and hour not in rec:   # eigin skráningar (með veghita) ganga fyrir
+                            r1 = lambda v: None if v is None else round(v, 1)  # noqa: E731
+                            rec[hour] = [r1(p.get("temperature")), None, r1(p.get("windSpeed")), r1(p.get("maxWindGust"))]
+                    done.add(str(st["nr"]))
+                except Exception as e:  # noqa: BLE001
+                    print(f"  saga Veðurstofu fyrir {st['nafn']} mistókst: {e}")
+                    if "404" in str(e):
+                        done.add(str(st["nr"]))   # stöð sem Veðurstofan sýnir ekki: ekki reynt aftur
+            vsaga["vi_sott"] = sorted(done)
+            print(f"  saga frá Veðurstofu: {len(done)} stöðvar komnar")
         for nr in list(vsaga["st"]):
             vsaga["st"][nr] = {h: v for h, v in vsaga["st"][nr].items() if h >= cutoff}
             if not vsaga["st"][nr]:
