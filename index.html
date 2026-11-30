@@ -144,7 +144,8 @@
   .ut-rank { flex: none; width: 42px; height: 42px; border-radius: 50%; color: #fff; font-weight: 800; font-size: 16px; display: grid; place-items: center; }
   .ut-body { flex: 1; min-width: 0; } .ut-name { font-weight: 700; font-size: 15px; } .ut-meta { font-size: 12.5px; color: var(--muted); }
   .ut-daysrow { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 12.5px; }
-  .ut-dd.bad { color: #b4232c; }
+  .ut-dd .v-bad { color: #c92a2a; font-weight: 600; } .ut-dd .v-good { color: #2b8a3e; font-weight: 600; }
+  .ut-key { font-size: 12.5px; color: var(--muted); margin: -2px 0 8px; } .ut-key .v-bad { color: #c92a2a; font-weight: 600; } .ut-key .v-good { color: #2b8a3e; font-weight: 600; }
   .ut-mik { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 24px; }
   .ut-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
   .ut-main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
@@ -413,6 +414,8 @@
       </div>
       <div class="ut-listcol">
         <h3 class="ut-h" style="margin-top:0">Bestu tjaldsvæðin</h3>
+        <div class="ut-key"><span class="v-bad">Rautt</span>: stenst ekki skilyrðin þín. <span class="v-good">Grænt</span>: vel umfram þau
+          (4° hlýrra, 4 m/s hægari, þurrt eða sólríkt).</div>
         <div id="utList"></div>
       </div>
     </div>

@@ -118,10 +118,16 @@ function render() {
 }
 const color = s => s >= 75 ? '#2f9e44' : s >= 55 ? '#94c11f' : s >= 35 ? '#f59f00' : '#e03131';
 const sunIcon = f => f == null ? '' : f >= 0.6 ? '☀️' : f >= 0.3 ? '⛅' : '☁️';
+// Hvert gildi fær lit: rautt ef það stenst ekki skilyrðin, grænt ef það er vel umfram þau.
 function dayLine(d) {
+  const rainLimit = RAIN_LIMIT[st.mik.rigning] || 6;
+  const cls = (bad, good) => bad ? ' class="v-bad"' : good ? ' class="v-good"' : '';
   const feel = d.tFeel - d.tMean >= 1 ? ` <small title="Upplifaður hiti að meðaltali yfir daginn">(≈${fmt(d.tFeel)}° í sól)</small>` : '';
-  return `<span class="ut-dd${d.ok ? '' : ' bad'}"><b>${WEEKDAYS[new Date(d.day).getUTCDay()]}</b> ` +
-    `${fmt(d.tMin)}–${fmt(d.tMax)}°${feel} · ${fmt(d.wMax)} m/s · ${fmt(d.pSum, 1)} mm · ${sunIcon(d.sunFrac)} ≈${fmt(d.sunHours)} klst.</span>`;
+  return `<span class="ut-dd"><b>${WEEKDAYS[new Date(d.day).getUTCDay()]}</b> ` +
+    `<span${cls(d.tFeel < st.minT, d.tFeel >= st.minT + 4)}>${fmt(d.tMin)}–${fmt(d.tMax)}°${feel}</span> · ` +
+    `<span${cls(d.wMax > st.maxW, d.wMax <= Math.max(2, st.maxW - 4))}>${fmt(d.wMax)} m/s</span> · ` +
+    `<span${cls(d.pSum > rainLimit / 2, d.pSum < 0.2)}>${fmt(d.pSum, 1)} mm</span> · ` +
+    `<span${cls(false, d.sunFrac >= 0.6)}>${sunIcon(d.sunFrac)} ≈${fmt(d.sunHours)} klst.</span></span>`;
 }
 function powerNote(c) {
   if (st.rafmagn !== 'an') return '';
