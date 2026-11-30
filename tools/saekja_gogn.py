@@ -390,6 +390,34 @@ def main():
         json.dump({"sott": now, "stodvar": stations}, f, ensure_ascii=False, separators=(",", ":"))
     print(f"  {len(stations)} veðurstöðvar")
 
+    # Saga vegaveðurs: ein mæling á klukkustund fyrir hverja stöð, síðustu 3 sólarhringa.
+    # Vegagerðin birtir aðeins nýjustu mælingu, svo sagan er byggð upp hér, keyrslu fyrir keyrslu.
+    try:
+        spath = os.path.join(out_dir, "vegavedur_saga.json")
+        try:
+            with open(spath, encoding="utf-8") as f:
+                vsaga = json.load(f)
+        except Exception:  # noqa: BLE001
+            vsaga = {"st": {}}
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=72)).strftime("%Y-%m-%dT%H")
+        for st in stations:
+            try:
+                t = datetime.strptime(st["timi"], "%d.%m.%Y %H:%M:%S")
+            except Exception:  # noqa: BLE001
+                continue
+            hour = t.strftime("%Y-%m-%dT%H")   # íslenskur tími = UTC
+            vsaga["st"].setdefault(str(st["nr"]), {})[hour] = [st["hiti"], st["veghiti"], st["vindur"], st["hvida"]]
+        for nr in list(vsaga["st"]):
+            vsaga["st"][nr] = {h: v for h, v in vsaga["st"][nr].items() if h >= cutoff}
+            if not vsaga["st"][nr]:
+                del vsaga["st"][nr]
+        vsaga["sott"] = now
+        with open(spath, "w", encoding="utf-8") as f:
+            json.dump(vsaga, f, separators=(",", ":"))
+        print(f"  vegaveðurssaga: {len(vsaga['st'])} stöðvar")
+    except Exception as e:  # noqa: BLE001
+        print(f"  Vegaveðurssaga mistókst: {e}")
+
     # Veðurstöðvar Vegagerðarinnar tengdar við vegkafla færðar: beint (IdButur) eða næsti kafli innan 1,5 km.
     by_seg = {}
     for st in stations:
@@ -405,7 +433,7 @@ def main():
                             best_k, best_d = k, d
             keys = [best_k] if best_k else []
         for k in keys:
-            by_seg.setdefault(k, []).append({kk: st[kk] for kk in ("nafn", "lat", "lon", "haed", "timi", "att", "attTxt", "vindur", "hvida", "hiti", "veghiti", "umf10", "umfSum")})
+            by_seg.setdefault(k, []).append({kk: st[kk] for kk in ("nr", "nafn", "lat", "lon", "haed", "timi", "att", "attTxt", "vindur", "hvida", "hiti", "veghiti", "umf10", "umfSum")})
     n_linked = 0
     for feat in features:
         k = feat["properties"].pop("_id", None)

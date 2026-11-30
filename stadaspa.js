@@ -466,6 +466,8 @@ async function ensureFaerd() {
       const data = await getData('faerd.json');
       vgInfo.faerd = data.sott || null;
       faerdAt = Date.now();
+      loadVvSaga();
+      ensureGrid();   // spá fyrir veðurstöðvar (hiti og vindur næstu 2 daga)
       const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
       map.addSource('faerd', { type: 'geojson', data, attribution: 'Færð: <a href="https://umferdin.is">Vegagerðin</a>' });
       map.addLayer({ id: 'faerd', type: 'line', source: 'faerd', layout: { 'line-cap': 'round', 'line-join': 'round', visibility: layers.faerd ? 'visible' : 'none' },
@@ -482,23 +484,24 @@ async function ensureFaerd() {
       const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'vv-pop faerd-pop', maxWidth: '290px' });
       const markStations = list => map.getSource('faerd-st')?.setData({ type: 'FeatureCollection',
         features: list.map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] }, properties: {} })) });
-      const showFaerd = e => {
+      // Mús yfir veg: stuttur kubbur. Smellur: ítarlegt spjald með grafi (hægra megin í tölvu, neðst í síma).
+      const showFaerd = (e, full) => {
         const p = e.features[0].properties;
         let st = [];
         try { st = typeof p.vedur === 'string' ? JSON.parse(p.vedur) : (p.vedur || []); } catch {}
         markStations(st);
-        showInfo(pop, e.lngLat, faerdHtml(p, st));
+        showInfo(pop, e.lngLat, faerdHtml(p, st, full), full);
       };
       const umfFirst = e => map.getLayer('umf-hit') && map.getLayoutProperty('umf-hit', 'visibility') !== 'none'
         && map.queryRenderedFeatures(e.point, { layers: ['umf-hit'] }).length;   // umferðarlína gengur fyrir þar sem báðar eru
       map.on('mousemove', 'faerd-hit', e => {
         map.getCanvas().style.cursor = 'pointer';
-        if (!useSheet() && !umfFirst(e)) showFaerd(e);
+        if (!useSheet() && $('infoSheet').hidden && !umfFirst(e)) showFaerd(e, false);
       });
       map.on('mouseleave', 'faerd-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); markStations([]); });
       map.on('click', e => {
         const f = map.getLayoutProperty('faerd-hit', 'visibility') !== 'none' ? map.queryRenderedFeatures(e.point, { layers: ['faerd-hit'] }) : [];
-        if (f.length && !umfFirst(e)) showFaerd({ features: f, lngLat: e.lngLat });
+        if (f.length && !umfFirst(e)) showFaerd({ features: f, lngLat: e.lngLat }, true);
         else { pop.remove(); markStations([]); }
       });
     } catch (e) {
@@ -529,7 +532,7 @@ async function refreshAll() {
     else if (times.length && times[idx] < now - HOUR) show(nowIndex());   // valinn tími liðinn: fara á „núna“
     if (!mapReady) return;
     if (map.getSource('faerd') && now - faerdAt > 15 * 60e3) {
-      try { const d = await getData('faerd.json'); map.getSource('faerd').setData(d); vgInfo.faerd = d.sott || null; faerdAt = now; } catch {}
+      try { const d = await getData('faerd.json'); map.getSource('faerd').setData(d); vgInfo.faerd = d.sott || null; faerdAt = now; loadVvSaga(); } catch {}
     }
     if (map.getSource('vegavedur') && now - vvAt > 15 * 60e3) {
       try { const d = await getData('vegavedur.json'); map.getSource('vegavedur').setData(vvCollection(d)); vgInfo.vedur = d.sott || null; vvAt = now; } catch {}
@@ -789,8 +792,8 @@ async function renderAurora() {
 
 // ---------- Birting upplýsinga: fljótandi kubbur eða spjald neðst á litlum skjá ----------
 const useSheet = () => { const c = map?.getContainer(); return !!c && (c.clientWidth < 640 || c.clientHeight < 480); };
-function showInfo(pop, lngLat, html) {
-  if (useSheet()) {
+function showInfo(pop, lngLat, html, sheet = false) {
+  if (sheet || useSheet()) {
     pop.remove();
     $('infoSheetBody').innerHTML = html;
     $('infoSheet').hidden = false;
@@ -834,13 +837,13 @@ async function ensureUmferd() {
       } }, firstSymbol);
       map.addLayer({ id: 'umf-hit', type: 'line', source: 'umferd', paint: { 'line-width': 16, 'line-opacity': 0 } });
       const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'vv-pop umf-pop', maxWidth: '290px' });
-      const showPop = e => showInfo(pop, e.lngLat, umfHtml(e.features[0].properties));
-      map.on('mousemove', 'umf-hit', e => { map.getCanvas().style.cursor = 'pointer'; if (!useSheet()) showPop(e); });
+      const showPop = (e, full) => showInfo(pop, e.lngLat, umfHtml(e.features[0].properties, full), full);
+      map.on('mousemove', 'umf-hit', e => { map.getCanvas().style.cursor = 'pointer'; if (!useSheet() && $('infoSheet').hidden) showPop(e, false); });
       map.on('mouseleave', 'umf-hit', () => { map.getCanvas().style.cursor = ''; pop.remove(); });
       map.on('click', e => {
         const f = map.getLayer('umf-hit') && map.getLayoutProperty('umf-hit', 'visibility') !== 'none'
           ? map.queryRenderedFeatures(e.point, { layers: ['umf-hit'] }) : [];
-        if (f.length) showPop({ features: f, lngLat: e.lngLat }); else pop.remove();
+        if (f.length) showPop({ features: f, lngLat: e.lngLat }, true); else pop.remove();
       });
     } catch (e) {
       vgInfo.umferd = null;
@@ -853,7 +856,7 @@ async function ensureUmferd() {
   return umfLoading;
 }
 // Kubbur fyrir vegkafla: bílar á klst. núna á hverjum talningastað, stefnur og súlurit síðustu 7 daga.
-function umfHtml(p) {
+function umfHtml(p, full = true) {
   let teljarar = [];
   try { teljarar = JSON.parse(p.teljarar); } catch {}
   let html = `<div class="vv-meta" style="border:0;margin:0;padding:0"><strong>${esc(p.vegur)}</strong></div>`;
@@ -873,7 +876,8 @@ function umfHtml(p) {
     if (active.length > 1) html += `<div class="umf-dir">Einnig: ${active.slice(1).map(t => `${esc(t.nafn)} <b>${thousands(t.klst)}</b>`).join(' · ')} bílar/klst</div>`;
   }
   // Línugraf: umferð á klst. í dag, í gær og sama vikudag fyrir viku (sem bendir til þess sem búast má við næstu klst.)
-  if (main) html += umfChart(main);
+  if (main && full) html += umfChart(main);
+  if (main && !full) html += `<div class="umf-hint" style="font-weight:500">Smelltu á veginn til að sjá umferð dagsins á grafi.</div>`;
   const t = Date.parse(main?.timi);
   if (Number.isFinite(t)) html += `<div class="vv-meta">Talið til ${pad(new Date(t).getUTCHours())}:${pad(new Date(t).getUTCMinutes())} · Vegagerðin</div>`;
   return html;
@@ -912,8 +916,70 @@ function umfChart(teljari) {
     (hint ? `<div class="umf-hint">${hint}</div>` : '') + '</div>';
 }
 
+// ---------- Saga og spá fyrir veðurstöðvar Vegagerðarinnar ----------
+let vvSaga = null;
+function loadVvSaga() { getData('vegavedur_saga.json').then(s => { vvSaga = s; }).catch(() => {}); }
+// Gildi úr spánetinu á tilteknum stað (tvílínuleg brúun)
+function gridValueAt(name, gi, lat, lon) {
+  const g = grid, vals = gridFrame(name, gi), [sc, off] = g.scale[name];
+  const fi = (lat - g.lat0) / g.dlat, fk = (lon - g.lon0) / g.dlon;
+  if (fi < 0 || fk < 0 || fi > g.nlat - 1 || fk > g.nlon - 1) return null;
+  const i0 = Math.min(g.nlat - 2, Math.floor(fi)), k0 = Math.min(g.nlon - 2, Math.floor(fk)), ti = fi - i0, tk = fk - k0;
+  const v = (i, k) => { const b = vals[i * g.nlon + k]; return b === 255 ? NaN : (b - off) / sc; };
+  const r = (v(i0, k0) * (1 - tk) + v(i0, k0 + 1) * tk) * (1 - ti) + (v(i0 + 1, k0) * (1 - tk) + v(i0 + 1, k0 + 1) * tk) * ti;
+  return Number.isFinite(r) ? r : null;
+}
+// Graf: hiti og vindur síðustu 3 daga (mælt, heil lína) og næstu 2 daga (spá, brotalína), með 0 °C línu.
+function vvChart(s) {
+  const now = Date.now(), t0 = now - 72 * HOUR, t1 = now + 48 * HOUR;
+  const past = Object.entries(vvSaga?.st?.[String(s.nr)] || {}).map(([h, v]) => ({ t: Date.parse(h + ':00:00Z'), air: v[0], road: v[1], wind: v[2], gust: v[3] }))
+    .filter(p => p.t >= t0 && p.t <= now).sort((a, b) => a.t - b.t);
+  const fc = [];
+  if (grid) grid.timeMs.forEach((t, gi) => { if (t > now - HOUR && t <= t1) fc.push({ t, air: gridValueAt('hiti', gi, s.lat, s.lon), wind: gridValueAt('vindur', gi, s.lat, s.lon) }); });
+  if (!past.length && !fc.length) return grid ? '' : '<div class="umf-week"><small>Sæki spá…</small></div>';
+  const W = 260, L = 26, R = 6, x = t => L + (t - t0) * (W - L - R) / (t1 - t0);
+  const pathOf = (pts, key, y) => { let d = '', pen = false; pts.forEach(p => { const v = p[key]; if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; }); return d; };
+  const axisDays = (H, B) => { let a = ''; for (let t = Math.ceil(t0 / 864e5) * 864e5; t <= t1; t += 864e5) a += `<line x1="${x(t)}" x2="${x(t)}" y1="4" y2="${H - B}" stroke="#eef0f3"/><text x="${x(t) + 2}" y="${H - 3}">${WEEKDAYS[new Date(t).getUTCDay()]}</text>`; return a; };
+  // Hiti
+  const temps = [...past.flatMap(p => [p.air, p.road]), ...fc.map(p => p.air)].filter(v => v != null);
+  const lo = Math.min(-2, Math.floor(Math.min(...temps) - 1)), hi = Math.max(2, Math.ceil(Math.max(...temps) + 1));
+  const H1 = 84, B1 = 14, yT = v => 4 + (H1 - 4 - B1) * (hi - v) / (hi - lo);
+  let svg = `<svg class="umf-chart" viewBox="0 0 ${W} ${H1}" width="${W}" height="${H1}">${axisDays(H1, B1)}`;
+  for (const v of [lo, 0, hi]) svg += `<text x="${L - 3}" y="${yT(v) + 3}" text-anchor="end">${v}°</text>`;
+  svg += `<line x1="${L}" x2="${W - R}" y1="${yT(0)}" y2="${yT(0)}" stroke="#1d5fae" stroke-width="1.2" stroke-dasharray="3 2"/>`;
+  svg += `<line x1="${x(now)}" x2="${x(now)}" y1="4" y2="${H1 - B1}" stroke="#20262e" stroke-dasharray="2 2"/>`;
+  svg += `<path d="${pathOf(past, 'road', yT)}" fill="none" stroke="#7048e8" stroke-width="1.6"/>`;
+  svg += `<path d="${pathOf(past, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2.2"/>`;
+  svg += `<path d="${pathOf(fc, 'air', yT)}" fill="none" stroke="#d0141e" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
+  // Vindur
+  const winds = [...past.flatMap(p => [p.wind, p.gust]), ...fc.map(p => p.wind)].filter(v => v != null);
+  const wmax = Math.max(10, Math.ceil(Math.max(...winds, 0) / 5) * 5);
+  const H2 = 58, B2 = 14, yW = v => 4 + (H2 - 4 - B2) * (1 - v / wmax);
+  let svg2 = `<svg class="umf-chart" viewBox="0 0 ${W} ${H2}" width="${W}" height="${H2}">${axisDays(H2, B2)}`;
+  for (const v of [0, wmax]) svg2 += `<text x="${L - 3}" y="${yW(v) + 3}" text-anchor="end">${v}</text>`;
+  svg2 += `<line x1="${x(now)}" x2="${x(now)}" y1="4" y2="${H2 - B2}" stroke="#20262e" stroke-dasharray="2 2"/>`;
+  svg2 += `<path d="${pathOf(past, 'gust', yW)}" fill="none" stroke="#8ccf9a" stroke-width="1.4" stroke-dasharray="1.5 2"/>`;
+  svg2 += `<path d="${pathOf(past, 'wind', yW)}" fill="none" stroke="#16844a" stroke-width="2"/>`;
+  svg2 += `<path d="${pathOf(fc, 'wind', yW)}" fill="none" stroke="#16844a" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
+  // Hvers má vænta: frost/hláka og mesti vindur næsta sólarhring (spá á lofthita, ekki veghita)
+  const next = fc.filter(p => p.t <= now + 24 * HOUR && p.air != null);
+  const cur = s.hiti != null ? s.hiti : next[0]?.air;
+  const hints = [];
+  if (cur != null && next.length) {
+    const fmtT = t => `${WEEKDAYS[new Date(t).getUTCDay()].toLowerCase()}. kl. ${pad(new Date(t).getUTCHours())}`;
+    if (cur >= 0.5) { const f = next.find(p => p.air < 0); if (f) hints.push(`❄ Spáð frosti um ${fmtT(f.t)}`); }
+    else if (cur < 0) { const f = next.find(p => p.air > 0.5); hints.push(f ? `💧 Spáð hláku um ${fmtT(f.t)}` : '❄ Spáð frosti áfram næsta sólarhring'); }
+    const wm = next.filter(p => p.wind != null).sort((a, b) => b.wind - a.wind)[0];
+    if (wm) hints.push(`Mesti vindur næsta sólarhring: ${fmt(wm.wind)} m/s (${fmtT(wm.t)})`);
+  }
+  return `<div class="umf-week"><small>Hiti og vindur · síðustu 3 dagar og spá 2 daga</small>${svg}${svg2}` +
+    `<div class="umf-leg"><span style="color:#d0141e">━ Lofthiti</span><span style="color:#7048e8">━ Veghiti</span><span style="color:#16844a">━ Vindur</span><span style="color:#6b7280">╍ Spá</span></div>` +
+    (past.length < 6 ? '<div class="vv-meta" style="border:0;padding:0">Mælingasaga byggist upp næstu 3 daga.</div>' : '') +
+    (hints.length ? `<div class="umf-hint">${hints.join('<br>')}</div>` : '') + '</div>';
+}
+
 // Kubbur fyrir vegkafla: færð og veður á veðurstöðvum kaflans.
-function faerdHtml(p, st) {
+function faerdHtml(p, st, full = true) {
   const color = (FAERD.find(([k]) => k === p.astand) || [, , '#ced4da'])[2];
   const vid = p.vidbot && p.vidbot !== 'null' ? ' · ' + esc(p.vidbot) : '';
   const t = Date.parse(p.skrad);
@@ -922,7 +988,8 @@ function faerdHtml(p, st) {
     `<div class="vv-meta" style="border:0;margin:0;padding:0">Færð skráð ${Number.isFinite(t) ? `${new Date(t).getUTCDate()}. ${MONTHS[new Date(t).getUTCMonth()]} kl. ${pad(new Date(t).getUTCHours())}:${pad(new Date(t).getUTCMinutes())}` : '—'}</div>`;
   // Stöðvar með veðurmælingum fyrst
   st = [...st].sort((a, b) => (b.hiti != null || b.vindur != null) - (a.hiti != null || a.vindur != null));
-  if (st.length) for (const s of st) html += `<div class="faerd-st">${vvHtml(s)}</div>`;
+  if (st.length) st.forEach((s, i) => { html += `<div class="faerd-st">${vvHtml(s)}${full && i === 0 && (s.hiti != null || s.vindur != null) ? vvChart(s) : ''}</div>`; });
+  if (!full && st.length) html += `<div class="umf-hint" style="font-weight:500">Smelltu á veginn til að sjá þróun hita og vinds.</div>`;
   else html += `<div class="umf-off" style="margin-top:4px">Engin veðurstöð á þessum kafla.</div>`;
   return html;
 }
