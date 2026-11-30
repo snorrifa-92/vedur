@@ -145,6 +145,26 @@
   .ut-body { flex: 1; min-width: 0; } .ut-name { font-weight: 700; font-size: 15px; } .ut-meta { font-size: 12.5px; color: var(--muted); }
   .ut-daysrow { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 12.5px; }
   .ut-dd.bad { color: #b4232c; }
+  .ut-mik { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 24px; }
+  .ut-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+  .ut-main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
+  .ut-mapcol { position: sticky; top: 8px; }
+  .ut-mapbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 6px; }
+  .ut-mapbar[hidden] { display: none; }
+  .ut-mapbar .ut-ctl { flex: 1 1 150px; }
+  .ut-mapbox { position: relative; height: 480px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .ut-map { width: 100%; height: 100%; }
+  .ut-mapleg { position: absolute; left: 8px; bottom: 8px; z-index: 2; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; pointer-events: none; }
+  .ut-scoreleg { width: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ut-scoreleg span { display: inline-flex; align-items: center; gap: 3px; } .ut-scoreleg i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .ut-pin { width: 24px; height: 24px; border-radius: 50%; color: #fff; font: 800 12px/24px system-ui, sans-serif; text-align: center;
+    border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); cursor: pointer; text-shadow: 0 0 2px rgba(0,0,0,.35); }
+  .ut-pin.moved { border-color: #343a40; }
+  .ut-pin.hl { transform: scale(1.3); box-shadow: 0 0 0 3px #1c7ed6; }
+  .ut-card.hl { border-color: #1c7ed6; box-shadow: 0 0 0 2px #1c7ed6 inset; }
+  .ut-rank { cursor: pointer; }
+  .ut-pop .ut-dd { display: block; font-size: 12px; }
+  @media (max-width: 900px) { .ut-main { grid-template-columns: 1fr; } .ut-mapcol { position: static; } .ut-mapbox { height: 340px; } }
   @media (max-width: 560px) { .ut-area { grid-template-columns: 120px 1fr 28px; } .ut-day { min-width: 46px; padding: 5px; } }
   /* Tjaldsvæði */
   .camp-filter { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 4px; }
@@ -344,6 +364,7 @@
       <span id="utStatus" class="note" role="status">Sæki spá og tjaldsvæði…</span>
     </div>
     <p class="note">Veldu daga og skilyrði. Tjaldsvæðum er raðað eftir spánni yfir daginn (kl. 10–21): hita, vindi, úrkomu og sól.
+      Hitinn er „upplifaður hiti“: í sól og litlum vindi finnst hann allt að 4° hærri. Sólarstundir eru mat út frá skýjahulu.
       Dagar merktir * eru meira en 4 daga fram í tímann og spáin þá óvissari.</p>
     <div class="ut-box">
       <div class="ut-label">Dagar</div>
@@ -351,19 +372,50 @@
       <div class="ut-grid">
         <label class="ut-ctl">Lágmarkshiti <input type="range" id="utMinT" min="-2" max="20" step="1"><b id="utMinTv"></b></label>
         <label class="ut-ctl">Hámarksvindur <input type="range" id="utMaxW" min="3" max="20" step="1"><b id="utMaxWv"></b></label>
-        <label class="ut-ctl">Rigning <select id="utRain"></select></label>
         <label class="ut-ctl">Landshluti <select id="utArea"></select></label>
+        <label class="ut-ctl">Rafmagn <select id="utRafmagn">
+          <option value="">Skiptir ekki</option><option value="med">Með rafmagni</option><option value="an">Án rafmagns</option></select></label>
         <div class="ut-checks">
           <label><input type="checkbox" id="utSturtur"> Sturtur</label>
-          <label><input type="checkbox" id="utRafmagn"> Rafmagn</label>
           <label><input type="checkbox" id="utFav"> Aðeins eftirlæti</label>
         </div>
       </div>
+      <div class="ut-label" style="margin-top:10px">Mikilvægi</div>
+      <div id="utMik" class="ut-mik"></div>
+      <div class="ut-presets"><span class="note">Tilbúnar stillingar:</span>
+        <button class="tjald-btn" data-preset="fjolskylda">Fjölskylduútilega</button>
+        <button class="tjald-btn" data-preset="sol">Sólarleit</button>
+        <button class="tjald-btn" data-preset="ganga">Göngufólk</button></div>
     </div>
     <h3 class="ut-h">Landshlutar <small>(smelltu til að sía)</small></h3>
     <div id="utAreas" class="ut-areas"></div>
-    <h3 class="ut-h">Bestu tjaldsvæðin</h3>
-    <div id="utList"></div>
+    <div class="ut-main">
+      <div class="ut-mapcol">
+        <div class="ut-mapbar">
+          <label class="ut-ctl">Sýna <select id="utShow"><option value="10">Topp 10</option><option value="20">Topp 20</option><option value="oll">Öll sem standast</option></select></label>
+          <label class="ut-ctl">Lag <select id="utLayer"><option value="">Ekkert</option><option value="urkoma">Úrkoma</option>
+            <option value="hiti">Hiti</option><option value="vindur">Vindur</option><option value="sol">Sól og ský</option></select></label>
+        </div>
+        <div class="ut-mapbar" id="utPlayBar" hidden>
+          <button id="utPrev" aria-label="Fyrri tími">◀</button>
+          <span id="utTime" class="stad-time">–</span>
+          <button id="utNext" aria-label="Næsti tími">▶</button>
+          <button id="utPlay">Spila</button>
+          <label class="speed" title="Hraði spilunar"><span class="speed-lbl">Hraði</span>
+            <input type="range" id="utSpeed" min="0" max="3" step="1" value="1" aria-label="Hraði spilunar"><b id="utSpeedVal">1×</b></label>
+        </div>
+        <div class="ut-mapbox"><div id="utMap" class="ut-map"></div>
+          <div class="ut-mapleg"><div id="utLegend" class="field-legend" hidden></div>
+            <div class="field-legend ut-scoreleg">Einkunn <span><i style="background:#2f9e44"></i>75+</span><span><i style="background:#94c11f"></i>55–74</span>
+              <span><i style="background:#f59f00"></i>35–54</span><span><i style="background:#e03131"></i>&lt;35</span></div></div></div>
+        <p class="note" style="margin:4px 0 0">Tölurnar eru sætin í listanum. Litlir punktar eru önnur tjaldsvæði sem standast skilyrðin
+          (sjást þegar þú þysjar inn, eða alltaf með „Öll sem standast“). Smelltu á tjaldsvæði til að sjá nánar.</p>
+      </div>
+      <div class="ut-listcol">
+        <h3 class="ut-h" style="margin-top:0">Bestu tjaldsvæðin</h3>
+        <div id="utList"></div>
+      </div>
+    </div>
     <p class="note">Tjaldsvæði: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, uppfært daglega. Spá: HARMONIE (DMI) og ECMWF í gegnum Open-Meteo,
       ~15 km net – staðbundið skjól eða vindstrengir sjást ekki. Kannaðu alltaf opnunartíma tjaldsvæðis áður en lagt er af stað.</p>
   </section>

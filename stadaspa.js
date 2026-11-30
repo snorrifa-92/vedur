@@ -49,6 +49,9 @@ const RAMPS = {
     [25, [232, 64, 142, 238]], [30, [204, 22, 42, 242]]] },
   // Skýjahula í fjólubláum lit svo hún sjáist vel á ljósu kortinu; heiðskírt er gegnsætt.
   sky: { unit: '%', title: 'Skýjahula', stops: [[10, [88, 70, 150, 0]], [30, [88, 70, 150, 45]], [55, [92, 74, 152, 105]], [80, [96, 80, 150, 150]], [100, [100, 88, 148, 185]]] },
+  // Sól og ský (Útilega): heiðskírt gult, skýjað grátt. Reiknað úr skýjahulunni.
+  sol: { unit: '% skýjahula', title: 'Sól og ský', src: 'sky', stops: [[0, [255, 196, 30, 175]], [25, [255, 212, 80, 140]], [50, [236, 232, 205, 50]],
+    [75, [150, 156, 168, 105]], [100, [112, 118, 132, 155]]] },
 };
 const FAERD = [
   ['GREIDFAERT', 'Greiðfært', '#2f9e44'], ['HALKUBLETTIR', 'Hálkublettir', '#4dabf7'], ['HALKA', 'Hált', '#1c5fd1'],
@@ -717,6 +720,10 @@ function renderArrows(g, gi) {
 }
 function showLegend(ramp, note) {
   const legend = $('fieldLegend');
+  legend.innerHTML = legendHtml(ramp, note);
+  legend.hidden = false;
+}
+function legendHtml(ramp, note) {
   const stops = ramp.stops.filter(s => s[1][3] > 0 || s === ramp.stops[ramp.stops.length - 1]);
   const grad = stops.map((s, i) => `rgba(${s[1][0]},${s[1][1]},${s[1][2]},${Math.max(0.35, s[1][3] / 255)}) ${(i / (stops.length - 1) * 100).toFixed(0)}%`).join(',');
   // Kvarðinn sýnir öll litaskil, staðsett í réttu hlutfalli.
@@ -726,10 +733,14 @@ function showLegend(ramp, note) {
   const every = stops.length > 8 ? 2 : 1;
   const labels = stops.map((s, i) => (i % every && i !== stops.length - 1) ? ''
     : `<span style="left:${((s[0] - lo) / (hi - lo) * 100).toFixed(1)}%">${fmt(s[0], 1)}${i === stops.length - 1 ? '+' : ''}</span>`).join('');
-  legend.innerHTML = `<div class="fl-title">${ramp.title} <small>(${ramp.unit})</small></div>` +
+  return `<div class="fl-title">${ramp.title} <small>(${ramp.unit})</small></div>` +
     `<div class="fl-bar" style="background:linear-gradient(90deg,${grad2 || grad})"></div>` +
     `<div class="fl-lbl">${labels}</div><div class="fl-note">${esc(note)}</div>`;
-  legend.hidden = false;
+}
+// Mynd af veðurfleti fyrir annað kort (Útilega)
+function fieldImage(name, gi) {
+  const ramp = RAMPS[name], v = ramp.src || name, [scale, offset] = grid.scale[v];
+  return rasterize(grid, gridFrame(v, gi), b => (b - offset) / scale, ramp.stops);
 }
 const fmtTime = ms => { const d = new Date(ms); return `${WEEKDAYS[d.getUTCDay()].toLowerCase()}. ${d.getUTCDate()}. ${MONTHS[d.getUTCMonth()]} kl. ${pad(d.getUTCHours())}:00`; };
 
@@ -1132,14 +1143,35 @@ function campDaySummary(c, nDays, dayList) {
     const v = { t: gridValueAt('hiti', gi, c.lat, c.lon), w: gridValueAt('vindur', gi, c.lat, c.lon),
       p: gridValueAt('urkoma', gi, c.lat, c.lon), s: gridValueAt('sky', gi, c.lat, c.lon) };
     if (v.t == null) return;
+    // Sól: heiðskír hluti (1 − skýjahula) þegar sól er á lofti. Upplifaður hiti: í sól og litlum vindi
+    // finnst hitinn allt að 4° hærri; álagið minnkar með vindi (horfið við 10 m/s) og lægri sól.
+    const el = sunElev(c.lat, c.lon, t);
+    v.up = el > 2;
+    v.clear = v.s == null ? 0.5 : Math.max(0, Math.min(1, 1 - v.s / 100));
+    const windF = Math.max(0, Math.min(1, 1 - ((v.w ?? 0) - 2) / 8)), elF = Math.max(0, Math.min(1, Math.sin(el * rad) / 0.5));
+    v.feel = v.t + (v.up ? 4 * v.clear * windF * elF : 0);
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(v);
   });
   return [...byDay.entries()].sort((a, b) => a[0] - b[0]).slice(0, nDays || 99).map(([day, vs]) => {
     const avg = k => vs.reduce((s, v) => s + (v[k] ?? 0), 0) / vs.length;
-    return { day, n: vs.length, tMin: Math.min(...vs.map(v => v.t)), tMax: Math.max(...vs.map(v => v.t)), tMean: avg('t'),
-      wMax: Math.max(...vs.map(v => v.w ?? 0)), wMean: avg('w'), pSum: avg('p') * 12, sky: avg('s') };
+    const lit = vs.filter(v => v.up), sunFrac = lit.length ? lit.reduce((s, v) => s + v.clear, 0) / lit.length : 0;
+    return { day, n: vs.length, tMin: Math.min(...vs.map(v => v.t)), tMax: Math.max(...vs.map(v => v.t)), tMean: avg('t'), tFeel: avg('feel'),
+      wMax: Math.max(...vs.map(v => v.w ?? 0)), wMean: avg('w'), pSum: avg('p') * 12, sky: avg('s'),
+      sunFrac, sunHours: sunFrac * dayLength(c.lat, day + 12 * 36e5) };
   });
+}
+// Hæð sólar (gráður) – nálgun sem dugar hér (UTC = íslenskur tími)
+function solarDecl(t) { const n = (t - Date.UTC(new Date(t).getUTCFullYear(), 0, 0)) / 864e5; return 23.44 * Math.sin(2 * Math.PI * (284 + n) / 365); }
+function sunElev(lat, lon, t) {
+  const d = solarDecl(t) * rad, f = lat * rad, h = ((t / 36e5) % 24 + lon / 15 - 12) * 15 * rad;
+  return Math.asin(Math.sin(f) * Math.sin(d) + Math.cos(f) * Math.cos(d) * Math.cos(h)) / rad;
+}
+// Birtutími dagsins (klst. frá sólarupprás til sólarlags)
+function dayLength(lat, t) {
+  const d = solarDecl(t) * rad, f = lat * rad;
+  const x = (Math.sin(-0.833 * rad) - Math.sin(f) * Math.sin(d)) / (Math.cos(f) * Math.cos(d));
+  return x <= -1 ? 24 : x >= 1 ? 0 : 2 * Math.acos(x) / rad / 15;
 }
 // Hnappar í tjaldspjaldinu (eftirlæti, spárit)
 document.addEventListener('click', e => {
@@ -1185,6 +1217,7 @@ function buildCampFilter() {
 // Fyrir „Útilega“-flipann: sýna tjaldsvæði á kortinu á tilteknum tíma
 window.vedurApp = {
   ensureCamps, ensureGrid, getGrid: () => grid, getCamps: () => camps, campDaySummary, favs, saveFavs, AREAS,
+  loadLib, STYLE_URL, RAMPS, fieldImage, legendHtml, fmtTime, setupSpeed: (...a) => setupSpeed(...a),
   focusCamp: async (id, t) => {
     window.setView?.('stadaspa');
     if (!layers.tjald) { layers.tjald = true; try { localStorage.setItem(LAYERS_KEY, JSON.stringify(layers)); } catch {} const cb = document.querySelector('#layerList input[data-layer="tjald"]'); if (cb) cb.checked = true; }
