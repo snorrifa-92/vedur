@@ -190,7 +190,7 @@ function play() {
   if (playTimer) return stop();
   if (idx >= frames.length - 1) show(0);
   $('kortPlay').textContent = 'Stöðva';
-  playTimer = setInterval(() => { if (idx >= frames.length - 1) stop(); else show(idx + 1); }, 700);
+  playTimer = setInterval(() => { if (idx >= frames.length - 1) stop(); else show(idx + 1); }, 800 / kortSpeed());
 }
 
 async function load() {
@@ -231,6 +231,20 @@ function setView(view) {
 
 window.setView = setView;
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setView(b.dataset.view));
+
+// ---------- Hraði spilunar (sameiginlegt fyrir Veðurspá og Spákort) ----------
+const SPEEDS_K = [0.5, 1, 2, 4];
+function setupSpeedK(prefix, onChange) {
+  const input = $(prefix + 'Speed'), out = $(prefix + 'SpeedVal');
+  let v = 1;
+  try { const s = localStorage.getItem('vedur.hradi.' + prefix); if (s != null && SPEEDS_K[+s] != null) v = +s; } catch {}
+  const apply = () => { out.textContent = SPEEDS_K[v] === 0.5 ? '½×' : SPEEDS_K[v] + '×'; };
+  input.value = v; apply();
+  input.oninput = () => { v = +input.value; apply(); try { localStorage.setItem('vedur.hradi.' + prefix, v); } catch {} onChange?.(); };
+  return () => SPEEDS_K[v];
+}
+// Hraðabreyting á meðan spilað er tekur gildi strax
+const kortSpeed = setupSpeedK('kort', () => { if (playTimer) { stop(); play(); } });
 $('kortPrev').onclick = () => { stop(); show(idx - 1); };
 $('kortNext').onclick = () => { stop(); show(idx + 1); };
 $('kortNow').onclick = () => { stop(); if (frames.length) show(nowIndex()); };

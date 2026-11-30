@@ -1113,14 +1113,41 @@ function areaBounds(area) {
 }
 
 // ---------- Ræsing ----------
-$('stadPrev').onclick = () => show(idx - 1);
-$('stadNext').onclick = () => show(idx + 1);
-$('stadNow').onclick = () => { if (times.length) show(nowIndex()); };
-$('stadSlider').oninput = e => show(nearestIndex(+e.target.value));
+
+// ---------- Hraði spilunar (sameiginlegt fyrir Veðurspá og Spákort) ----------
+const SPEEDS = [0.5, 1, 2, 4];
+function setupSpeed(prefix, onChange) {
+  const input = $(prefix + 'Speed'), out = $(prefix + 'SpeedVal');
+  let v = 1;
+  try { const s = localStorage.getItem('vedur.hradi.' + prefix); if (s != null && SPEEDS[+s] != null) v = +s; } catch {}
+  const apply = () => { out.textContent = SPEEDS[v] === 0.5 ? '½×' : SPEEDS[v] + '×'; };
+  input.value = v; apply();
+  input.oninput = () => { v = +input.value; apply(); try { localStorage.setItem('vedur.hradi.' + prefix, v); } catch {} onChange?.(); };
+  return () => SPEEDS[v];
+}
+
+// Spila: tímalínan, staðaspár og veðurfletir hreyfast saman
+let stadTimer = null;
+const stadSpeed = setupSpeed('stad', () => { if (stadTimer) { stadStop(); stadPlay(); } });
+function stadStop() { if (stadTimer) { clearInterval(stadTimer); stadTimer = null; $('stadPlay').textContent = 'Spila'; } }
+function stadPlay() {
+  if (stadTimer) return stadStop();
+  if (!times.length) return;
+  if (idx >= times.length - 1) show(0);
+  $('stadPlay').textContent = 'Stöðva';
+  stadTimer = setInterval(() => {
+    if ($('view-stadaspa').hidden || idx >= times.length - 1) stadStop(); else show(idx + 1);
+  }, 900 / stadSpeed());
+}
+$('stadPlay').onclick = stadPlay;
+$('stadPrev').onclick = () => { stadStop(); show(idx - 1); };
+$('stadNext').onclick = () => { stadStop(); show(idx + 1); };
+$('stadNow').onclick = () => { stadStop(); if (times.length) show(nowIndex()); };
+$('stadSlider').oninput = e => { stadStop(); show(nearestIndex(+e.target.value)); };
 document.addEventListener('keydown', e => {
   if ($('view-stadaspa').hidden || e.target.matches('input, select, textarea')) return;
-  if (e.key === 'ArrowLeft') { show(idx - 1); e.preventDefault(); }
-  if (e.key === 'ArrowRight') { show(idx + 1); e.preventDefault(); }
+  if (e.key === 'ArrowLeft') { stadStop(); show(idx - 1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { stadStop(); show(idx + 1); e.preventDefault(); }
 });
 new ResizeObserver(() => { if (!$('view-stadaspa').hidden) { buildTicks(); map?.resize(); declutter(); } }).observe($('stadMap'));
 buildControls();

@@ -48,6 +48,16 @@
   #kortTime { font-weight: 700; font-size: 16px; min-width: 150px; text-align: center; }
   #kortModel { font-size: 12px; color: var(--muted); }
   .slider { position: relative; flex: 1; }
+  /* Hraði spilunar: ½×, 1×, 2×, 4× */
+  .speed { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .speed input { width: 80px; accent-color: var(--rain); }
+  .speed b { min-width: 24px; color: var(--text); }
+  .kort-row { flex-wrap: wrap; }
+  @media (max-width: 560px) {
+    .speed-lbl { display: none; } .speed input { width: 64px; } .speed { margin-left: auto; }
+    /* Tíminn í eigin línu, stjórntækin fyrir neðan */
+    #stadTime, #kortTime { flex: 1 1 100%; order: -1; text-align: left; font-size: 15px; }
+  }
   .slider input { width: 100%; margin: 0; accent-color: var(--rain); }
   .ticks { position: relative; height: 30px; margin: 0 8px; font-size: 11px; color: var(--muted); }
   .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
@@ -240,7 +250,10 @@
         <button id="stadPrev" aria-label="Fyrri tími">◀</button>
         <span id="stadTime" class="stad-time">–</span>
         <button id="stadNext" aria-label="Næsti tími">▶</button>
+        <button id="stadPlay">Spila</button>
         <button id="stadNow">Núna</button>
+        <label class="speed" title="Hraði spilunar"><span class="speed-lbl">Hraði</span>
+          <input type="range" id="stadSpeed" min="0" max="3" step="1" value="1" aria-label="Hraði spilunar"><b id="stadSpeedVal">1×</b></label>
         <span id="stadLead" class="note"></span>
       </div>
       <div class="slider">
@@ -299,6 +312,8 @@
         <button id="kortNext" aria-label="Næsti tími">▶</button>
         <button id="kortPlay">Spila</button>
         <button id="kortNow">Núna</button>
+        <label class="speed" title="Hraði spilunar"><span class="speed-lbl">Hraði</span>
+          <input type="range" id="kortSpeed" min="0" max="3" step="1" value="1" aria-label="Hraði spilunar"><b id="kortSpeedVal">1×</b></label>
         <span id="kortModel"></span>
       </div>
       <div class="slider">
