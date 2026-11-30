@@ -368,11 +368,9 @@ def main():
                 "vidbot": c.get("AstandVidbotaruppl"),
                 "skrad": c.get("DagsSkrad"),
                 "vegnr": seg.get("vegnr"),
+                "_id": key,
             },
         })
-    with open(os.path.join(out_dir, "faerd.json"), "w", encoding="utf-8") as f:
-        json.dump({"type": "FeatureCollection", "sott": now, "features": features}, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"  {len(features)} vegakaflar með færð")
 
     print("Sæki vegaveður…")
     stations = []
@@ -386,10 +384,37 @@ def main():
             "vindur": r1(s.get("Vindhradi")), "hvida": r1(s.get("Vindhvida")), "hiti": r1(s.get("Hiti")),
             "veghiti": r1(s.get("Veghiti")), "raki": r1(s.get("Raki")),
             "umf10": s.get("Umf10Min"), "umfSum": s.get("UmfSum"),   # bílar síðustu 10 mín. / það sem af er degi
+            "butar": [str(int(s[k])) for k in ("IdButur1", "IdButur2") if s.get(k)],
         })
     with open(os.path.join(out_dir, "vegavedur.json"), "w", encoding="utf-8") as f:
         json.dump({"sott": now, "stodvar": stations}, f, ensure_ascii=False, separators=(",", ":"))
     print(f"  {len(stations)} veðurstöðvar")
+
+    # Veðurstöðvar Vegagerðarinnar tengdar við vegkafla færðar: beint (IdButur) eða næsti kafli innan 1,5 km.
+    by_seg = {}
+    for st in stations:
+        keys = [k for k in st["butar"] if k in segs]
+        if not keys:
+            px, py = st["lon"] * 111320 * math.cos(math.radians(65)), st["lat"] * 110540
+            best_k, best_d = None, 1500.0 ** 2
+            for k, seg in segs.items():
+                for line in seg["lines"]:
+                    for lon, lat in line:
+                        d = (lon * 111320 * math.cos(math.radians(65)) - px) ** 2 + (lat * 110540 - py) ** 2
+                        if d < best_d:
+                            best_k, best_d = k, d
+            keys = [best_k] if best_k else []
+        for k in keys:
+            by_seg.setdefault(k, []).append({kk: st[kk] for kk in ("nafn", "lat", "lon", "haed", "timi", "att", "attTxt", "vindur", "hvida", "hiti", "veghiti", "umf10", "umfSum")})
+    n_linked = 0
+    for feat in features:
+        k = feat["properties"].pop("_id", None)
+        if k in by_seg:
+            feat["properties"]["vedur"] = by_seg[k]
+            n_linked += 1
+    with open(os.path.join(out_dir, "faerd.json"), "w", encoding="utf-8") as f:
+        json.dump({"type": "FeatureCollection", "sott": now, "features": features}, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"  {len(features)} vegakaflar með færð, {n_linked} með veðurstöð")
 
     try:
         names = {str(int(c["IdButur"])): c.get("FulltNafnButs") or c.get("StuttNafnButs") for c in faerd}
