@@ -470,7 +470,7 @@
 // ---------- Stillingar ----------
 // Staðir: yfirlitsstöðvar Veðurstofunnar (auðkenni = stöðvarnúmer) auk Reykholts. [auðkenni, nafn, skýring, breidd, lengd]
 const PLACE_GROUPS = [
-  ['Höfuðborgarsvæðið', [['1', 'Reykjavík', '', 64.1466, -21.9426]]],
+  ['Höfuðborgarsvæðið', [['1', 'Reykjavík', '', 64.1289, -21.9082]]],
   ['Vesturland', [['reykholt', 'Reykholt', 'Borgarfirði', 64.6648, -21.2918], ['1781', 'Stafholtsey', 'Borgarfirði', 64.643, -21.5893],
     ['178', 'Stykkishólmur', '', 65.074, -22.7339]]],
   ['Vestfirðir', [['2738', 'Bolungarvík', '', 66.161, -23.2538], ['2319', 'Patreksfjörður', '', 65.5951, -23.9748],
@@ -485,7 +485,13 @@ const PLACE_GROUPS = [
     ['6657', 'Veiðivatnahraun', '', 64.3951, -18.5048], ['3292', 'Svartárkot', 'Bárðardal', 65.3419, -17.2465],
     ['4323', 'Grímsstaðir á Fjöllum', '', 65.6422, -16.1284], ['5933', 'Kárahnjúkar', '', 64.9284, -15.7771]]],
 ];
-const PLACES = PLACE_GROUPS.flatMap(([, list]) => list.map(([id, name, note, lat, lon]) => ({ id, name, note, lat, lon })));
+// Stöðvar Veðurstofunnar nota alltaf hnit stöðvarinnar úr stöðvalistanum, svo spáin sé sótt fyrir sama blett og mælt er á
+// (annars getur spálíkanið gefið reit sem er að hluta yfir sjó, t.d. nokkrum gráðum of hlýjan í köldu logni).
+const STATION_POS = new Map((window.VI_STATIONS || []).map(([id, , lat, lon]) => [String(id), [lat, lon]]));
+const PLACES = PLACE_GROUPS.flatMap(([, list]) => list.map(([id, name, note, lat, lon]) => {
+  const pos = STATION_POS.get(id);
+  return { id, name, note, lat: pos ? pos[0] : lat, lon: pos ? pos[1] : lon };
+}));
 const PLACE_KEY = 'sparit.place', SOURCE_KEY = 'sparit.source';
 let PLACE = PLACES[0];
 let SOURCE = 'om';   // 'om' = Open-Meteo, 'vi' = staðaspá Veðurstofu Íslands
@@ -499,7 +505,7 @@ const VARS = ['temperature_2m', 'precipitation', 'rain', 'showers', 'snowfall', 
   'wind_speed_10m', 'wind_gusts_10m', 'wind_direction_10m'];
 const CORE = ['temperature_2m', 'precipitation', 'cloud_cover', 'wind_speed_10m', 'wind_gusts_10m', 'wind_direction_10m'];
 const CONTROLS = ['days', 'period', 'wind', 'gust', 'cloud', 'band', 'yesterday'];
-const CACHE_KEY = 'sparit.cache.v2', SETTINGS_KEY = 'sparit.settings.v1';
+const CACHE_KEY = 'sparit.cache.v3', SETTINGS_KEY = 'sparit.settings.v1';
 const HOUR = 36e5, DAY = 864e5, NS = 'http://www.w3.org/2000/svg';
 const C = { temp: '#c92e37', wind: '#16844a', gust: '#893f9e', rain: '#2f7fc1', snow: '#3fb6cf',
   cloud: '#dedfe2', night: '#4b5563', day: '#f5dc8c', seam: '#b07d12', grid: '#b8bdc4', text: '#333', muted: '#666' };
